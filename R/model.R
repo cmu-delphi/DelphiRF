@@ -397,6 +397,23 @@ get_model <- function(model_path, train_data, covariates, response, taus,
 #' zero coefficients in the returned model so that prediction still accepts the
 #' original predictor matrix.
 #'
+#' `rq.fit.lasso` uses quantreg's Frisch-Newton interior-point solver, which can
+#' stop with "singular design" on heavily tied data (for example many zero
+#' counts and duplicated rows) even when the design has full rank. Only for that
+#' failure, the same objective is solved with quantreg's simplex solver
+#' ([quantreg::rq.fit.br()]). `rq.fit.lasso` minimizes
+#' `sum_i rho_tau(y_i - x_i b) + sum_j lambda_j |b_j| / 2` (its penalty rows
+#' enter the dual with weight 1/2); each penalized coefficient `j` therefore
+#' contributes two pseudo-observations, rows `(lambda_j / 2) e_j` and
+#' `-(lambda_j / 2) e_j` with response 0, whose check losses add to
+#' `lambda_j |b_j| / 2` for every `tau`. A fit that the interior-point solver
+#' completes is returned unchanged, as the same object; a model that used the
+#' fallback records the solver of each quantile in `solvers`. A fallback entry
+#' of `fits` has the fields of an `rq.fit.lasso` result (`coefficients`,
+#' `residuals`, `tau`, `lambda`, `it`), with `it` (iteration counts) `NA`
+#' because the simplex does not report them, followed by `solver` and
+#' `fallback_reason`.
+#'
 #' @param x Numeric predictor matrix.
 #' @param y Numeric response vector.
 #' @param taus Quantile levels to fit. Duplicate levels are removed while
@@ -454,10 +471,23 @@ fit_quantreg_lasso <- function(x, y, taus, lambda = 0.1,
   weighted_y <- y * case_weights
   penalty <- c(0, rep(lambda, ncol(x)))[active_columns]
   fits <- lapply(taus, function(tau) {
-    quantreg::rq.fit.lasso(
-      weighted_design, weighted_y, tau = tau, lambda = penalty
+    tryCatch(
+      quantreg::rq.fit.lasso(
+        weighted_design, weighted_y, tau = tau, lambda = penalty
+      ),
+      error = function(e) {
+        # Only the interior-point solver's numerical failure; any other error
+        # is raised as before.
+        if (!is_interior_point_failure(e)) stop(e)
+        lasso_by_simplex(weighted_design, weighted_y, tau, penalty,
+                         conditionMessage(e))
+      }
     )
   })
+  solvers <- vapply(fits, function(fit) {
+    if (is.null(fit$solver)) "interior point" else fit$solver
+  }, character(1))
+  names(solvers) <- paste0("tau", taus)
   active_coefficients <- vapply(
     fits, function(fit) as.numeric(fit$coefficients),
     numeric(length(active_columns))
@@ -466,14 +496,48 @@ fit_quantreg_lasso <- function(x, y, taus, lambda = 0.1,
   coefficients[active_columns, ] <- active_coefficients
   rownames(coefficients) <- colnames(design)
   colnames(coefficients) <- paste0("tau", taus)
-  structure(
-    list(coefficients = coefficients, taus = taus,
-         centers = centers, scales = scales,
-         predictor_names = colnames(x), fits = fits,
-         training_weights = case_weights,
-         dropped_predictors = colnames(design)[dropped_columns]),
-    class = "delphirf_quantreg_lasso"
+  model <- list(coefficients = coefficients, taus = taus,
+                centers = centers, scales = scales,
+                predictor_names = colnames(x), fits = fits,
+                training_weights = case_weights,
+                dropped_predictors = colnames(design)[dropped_columns])
+  # Recorded only when the fallback was used, so a model fitted entirely by
+  # the interior-point solver is the same object as before the fallback.
+  if (any(solvers != "interior point")) model$solvers <- solvers
+  structure(model, class = "delphirf_quantreg_lasso")
+}
+
+# quantreg's Frisch-Newton routines report a numerically singular step as
+# "Error info = k in stepy2: singular design" (or stepy).
+is_interior_point_failure <- function(e) {
+  grepl("singular design|stepy", conditionMessage(e))
+}
+
+# Solve rq.fit.lasso's problem, min_b sum_i rho_tau(y_i - x_i b) +
+# sum_j penalty_j |b_j| / 2, exactly with quantreg's simplex solver. For
+# penalty_j > 0 the two pseudo-observations (penalty_j / 2 e_j, 0) and
+# (-penalty_j / 2 e_j, 0) contribute rho_tau(-c) + rho_tau(c) = |c| with
+# c = penalty_j b_j / 2.
+lasso_by_simplex <- function(x, y, tau, penalty, reason = NULL) {
+  penalized <- which(penalty > 0)
+  pseudo <- diag(penalty / 2, nrow = ncol(x))[penalized, , drop = FALSE]
+  augmented_x <- rbind(x, pseudo, -pseudo)
+  augmented_y <- c(y, rep(0, 2L * length(penalized)))
+  # Ties make the optimum non-unique; the simplex returns one optimal vertex.
+  fit <- withCallingHandlers(
+    quantreg::rq.fit.br(augmented_x, augmented_y, tau = tau),
+    warning = function(w) {
+      if (grepl("nonunique", conditionMessage(w))) invokeRestart("muffleWarning")
+    }
   )
+  coefficients <- as.numeric(fit$coefficients)
+  names(coefficients) <- dimnames(x)[[2]]
+  # The fields of an rq.fit.lasso result, in its order; the simplex reports no
+  # iteration counts, so `it` is NA (of the same length), then the solver record.
+  list(coefficients = coefficients,
+       residuals = y - x %*% coefficients,
+       tau = tau, lambda = penalty, it = rep(NA_integer_, 3L),
+       solver = "simplex fallback", fallback_reason = reason)
 }
 
 #' Predict using a fitted DelphiRF quantile-lasso model
