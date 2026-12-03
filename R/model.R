@@ -95,6 +95,16 @@ get_prediction <- function(test_data, taus, covariates, response, obj,
   # Generate predictions
   y_hat_all <- predict(obj, newx = as.matrix(test_data[covariates]))
   y_hat_all <- matrix(as.numeric(y_hat_all), nrow= dim(test_data)[1])
+  # A model fitted to the remaining revision R = response - offset predicts R;
+  # adding the offset back gives the response's quantiles.
+  offset <- attr(obj, "offset")
+  if (!is.null(offset)) {
+    if (!(offset %in% colnames(test_data))) {
+      stop("The model was fitted with offset column '", offset,
+           "', which is missing from test_data.")
+    }
+    y_hat_all <- y_hat_all + as.numeric(test_data[[offset]])
+  }
   if (length(taus) > 1L) {
     tau_order <- order(taus)
     ordered_predictions <- rearrange_quantile_predictions(y_hat_all[, tau_order, drop = FALSE])
@@ -233,6 +243,29 @@ exponentiate_preds <- function(test_data, taus, working_scale) {
 # predictor column means, so models fitted under the old meaning are rejected.
 FEATURE_SCHEMA_VERSION <- 2L
 
+# Response used in the fit. With an offset column Z, the model is fitted to the
+# remaining revision R = response - Z, so Z enters with its coefficient fixed
+# at one; get_prediction() adds Z back.
+offset_response <- function(train_data, response, offset = NULL) {
+  y <- as.numeric(train_data[[response]])
+  if (is.null(offset)) return(y)
+  if (!(offset %in% names(train_data))) {
+    stop("Offset column '", offset, "' is missing from the training data.")
+  }
+  y - as.numeric(train_data[[offset]])
+}
+
+# The offset column of `revision_offset = TRUE`: the provisional value at the
+# smoothing level of the target (log_value_7dav for the seven-day-average
+# target, log_value_raw otherwise).
+revision_offset_column <- function(revision_offset, smoothed_target) {
+  if (!is.logical(revision_offset) || length(revision_offset) != 1L || is.na(revision_offset)) {
+    stop("revision_offset must be TRUE or FALSE.")
+  }
+  if (!revision_offset) return(NULL)
+  if (smoothed_target) Y7DAV else YITL
+}
+
 observation_weights <- function(train_data, gamma) {
   normalize_difference <- function(x) {
     span <- max(x) - min(x)
@@ -323,6 +356,10 @@ check_fit_contract <- function(obj, contract, model_path) {
 #' @param time_limit Optional solver time limit for the `quantgen` backend.
 #' @param fit_contract Named list of further settings the model depends on,
 #'   added to the contract described above.
+#' @param offset Optional name of an offset column. When given, the model is
+#'   fitted to `response - offset` (the offset's coefficient is fixed at one),
+#'   the column name is stored in the `offset` attribute and the contract, and
+#'   [get_prediction()] adds the offset back.
 #' @return The trained or loaded model object, with its file in the
 #'   `model_path` attribute.
 #'
@@ -330,12 +367,15 @@ check_fit_contract <- function(obj, contract, model_path) {
 get_model <- function(model_path, train_data, covariates, response, taus,
                       lambda, gamma, lp_solver, train_models,
                       model_backend = c("quantreg", "quantgen"),
-                      time_limit = NULL, fit_contract = list()) {
+                      time_limit = NULL, fit_contract = list(), offset = NULL) {
   model_backend <- match.arg(model_backend)
   x <- as.matrix(train_data[covariates])
   storage.mode(x) <- "double"
-  y <- as.numeric(train_data[[response]])
+  y <- offset_response(train_data, response, offset)
   weights <- observation_weights(train_data, gamma)
+  # The offset enters the contract only when used, so models fitted without
+  # one keep their cache names.
+  if (!is.null(offset)) fit_contract <- c(fit_contract, list(offset = offset))
   contract <- c(fit_contract, list(
     response = response, covariates = as.character(covariates),
     taus = as.numeric(taus), lambda = as.numeric(lambda), gamma = as.numeric(gamma),
@@ -373,6 +413,7 @@ get_model <- function(model_path, train_data, covariates, response, taus,
     attr(obj, "lambda") <- lambda
     attr(obj, "lp_solver") <- lp_solver
     attr(obj, "model_backend") <- model_backend
+    attr(obj, "offset") <- offset
     attr(obj, "fit_contract") <- contract
     save_model_atomically(obj, model_path)
   } else {

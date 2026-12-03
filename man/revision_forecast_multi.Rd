@@ -30,7 +30,8 @@ revision_forecast_multi(
   time_limit = NULL,
   save_models = c("per_fit", "bundle", "none"),
   bundle_name = "models_bundle.rds",
-  n_cores = 1L
+  n_cores = 1L,
+  revision_offset = FALSE
 )
 }
 \arguments{
@@ -130,6 +131,9 @@ default, using standardized predictors and weighted lasso fits.
 
 \item{time_limit}{Optional solver time limit passed to the \code{quantgen}
 backend. It is ignored by the default \code{quantreg} backend.}
+
+\item{revision_offset}{Logical; fit the remaining revision with the
+provisional value as a fixed offset, as in \code{\link[=revision_forecast]{revision_forecast()}}.}
 
 \item{save_models}{\code{"per_fit"} uses the same contract-hashed cache format as
 \code{\link[=revision_forecast]{revision_forecast()}} (one file per fit);

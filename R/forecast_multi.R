@@ -29,6 +29,8 @@
 #'   that [revision_forecast()] can reload with `train_models = FALSE`.
 #' @param bundle_name File name (without directory) of the bundle when
 #'   `save_models = "bundle"`.
+#' @param revision_offset Logical; fit the remaining revision with the
+#'   provisional value as a fixed offset, as in [revision_forecast()].
 #' @param n_cores Number of processes for fitting the specs. `1` (default)
 #'   fits them in turn; a larger value forks that many workers with
 #'   [parallel::mclapply()] (not available on Windows). Parallel execution uses
@@ -57,7 +59,8 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
                                     time_limit = NULL,
                                     save_models = c("per_fit", "bundle", "none"),
                                     bundle_name = "models_bundle.rds",
-                                    n_cores = 1L) {
+                                    n_cores = 1L,
+                                    revision_offset = FALSE) {
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
   save_models <- match.arg(save_models)
@@ -98,6 +101,12 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
   }
   check_lagged_term_list(lagged_term_list, temporal_resol)
   response <- if (smoothed_target) "log_value_target_7dav" else "log_value_target"
+  offset <- revision_offset_column(revision_offset, smoothed_target)
+  for (frame in list(train_data, test_data)) {
+    if (!is.null(offset) && !(offset %in% names(frame))) {
+      stop("revision_offset = TRUE needs the offset column '", offset, "' in train_data and test_data.")
+    }
+  }
   basic_cols <- c("reference_date", "lag", "report_date")
   extra_cols <- c("value_slope_diff", "value_7dav_diff")
   contract_cols <- c("lag", "target_lag", "ref_7dav_value", "ref_slope_value")
@@ -132,7 +141,7 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     # Only the columns the fit reads (model columns, and those of the fitting
     # contract); values are the same as subsetting every column.
     train <- train_data[rows, intersect(names(train_data), unique(c(
-      basic_cols, params_list, extra_cols, response, contract_cols))), drop = FALSE]
+      basic_cols, params_list, extra_cols, response, offset, contract_cols))), drop = FALSE]
     rownames(train) <- NULL
     fit_contract <- list(
       training_end_date = as.character(as.Date(end_date)),
@@ -150,7 +159,7 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
       } else NA_character_
     )
 
-    selected <- unique(c(basic_cols, params_list, extra_cols, response))
+    selected <- unique(c(basic_cols, params_list, extra_cols, response, offset))
     train <- train[, selected]
     train <- train[stats::complete.cases(train), , drop = FALSE]
     if (!nrow(train)) {
@@ -161,18 +170,19 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     }
 
     test <- test_data[as.integer(spec$test_rows), intersect(names(test_data), unique(c(
-      "geo_value", basic_cols, params_list, response))), drop = FALSE]
+      "geo_value", basic_cols, params_list, response, offset))), drop = FALSE]
     rownames(test) <- NULL
-    dropped_test_rows <- incomplete_test_rows(test[0, , drop = FALSE], params_list)
+    needed <- unique(c(params_list, offset))
+    dropped_test_rows <- incomplete_test_rows(test[0, , drop = FALSE], needed)
     if (spec_predict) {
-      dropped_test_rows <- incomplete_test_rows(test, params_list)
+      dropped_test_rows <- incomplete_test_rows(test, needed)
       if (nrow(dropped_test_rows)) {
         message(sprintf(
           "%d test row(s) not forecast: missing predictor values [geo=%s lag_group=%s]",
           nrow(dropped_test_rows), geo, test_lag_group))
       }
-      complete <- stats::complete.cases(test[, unique(c(params_list, basic_cols)), drop = FALSE])
-      test <- test[complete, unique(c(basic_cols, params_list, response)), drop = FALSE]
+      complete <- stats::complete.cases(test[, unique(c(needed, basic_cols)), drop = FALSE])
+      test <- test[complete, unique(c(basic_cols, params_list, response, offset)), drop = FALSE]
       rownames(test) <- NULL
     }
 
@@ -195,10 +205,10 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
           obj <- get_model(model_path, train, params_list, response, spec_taus,
                            l, g, lp_solver, train_models,
                            model_backend = model_backend, time_limit = time_limit,
-                           fit_contract = fit_contract)
+                           fit_contract = fit_contract, offset = offset)
         } else {
           obj <- fit_model_unsaved(train, params_list, response, spec_taus, l, g,
-                                   lp_solver, model_backend, time_limit)
+                                   lp_solver, model_backend, time_limit, offset = offset)
           if (identical(save_models, "bundle")) {
             bundled[[length(bundled) + 1L]] <- list(
               geo = geo, test_lag_group = test_lag_group, lambda = l, gamma = g,
@@ -248,10 +258,10 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
 # get_model() without the cache: the same fit and attributes, not written to
 # disk (used by revision_forecast_multi() when models are bundled or unsaved).
 fit_model_unsaved <- function(train_data, covariates, response, taus, lambda, gamma,
-                              lp_solver, model_backend, time_limit = NULL) {
+                              lp_solver, model_backend, time_limit = NULL, offset = NULL) {
   x <- as.matrix(train_data[covariates])
   storage.mode(x) <- "double"
-  y <- as.numeric(train_data[[response]])
+  y <- offset_response(train_data, response, offset)
   weights <- observation_weights(train_data, gamma)
   if (model_backend == "quantreg") {
     obj <- fit_quantreg_lasso(x, y, taus = taus, lambda = lambda,
@@ -270,5 +280,6 @@ fit_model_unsaved <- function(train_data, covariates, response, taus, lambda, ga
   attr(obj, "lambda") <- lambda
   attr(obj, "lp_solver") <- lp_solver
   attr(obj, "model_backend") <- model_backend
+  attr(obj, "offset") <- offset
   obj
 }

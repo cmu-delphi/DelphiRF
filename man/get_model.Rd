@@ -16,7 +16,8 @@ get_model(
   train_models,
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
-  fit_contract = list()
+  fit_contract = list(),
+  offset = NULL
 )
 }
 \arguments{
@@ -62,6 +63,11 @@ default; \code{"quantgen"} preserves the previous implementation.}
 
 \item{fit_contract}{Named list of further settings the model depends on,
 added to the contract described above.}
+
+\item{offset}{Optional name of an offset column. When given, the model is
+fitted to \code{response - offset} (the offset's coefficient is fixed at one),
+the column name is stored in the \code{offset} attribute and the contract, and
+\code{\link[=get_prediction]{get_prediction()}} adds the offset back.}
 }
 \value{
 The trained or loaded model object, with its file in the
