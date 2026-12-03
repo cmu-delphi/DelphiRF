@@ -150,13 +150,23 @@ check_lagged_term_list <- function(lagged_term_list, temporal_resol) {
 #' - For each lag `X`, the function creates `<value_col>_lagX`,
 #'   `<value_col>_start_lagX`, and `log_delta_<value_col>_lagX`.
 #'
+#' @param grid_max_lag `NULL` (default) or the largest lag of a reporting grid
+#'   that lists only the reference dates present (see
+#'   [fill_missing_updates()]'s `real_reference_dates_only`). With a value,
+#'   each lag-`k` term is looked up by date -- the same report date's value of
+#'   reference date `reference - k` -- instead of `k / timestep` rows back on a
+#'   grid with every daily reference date. A date inside the grid (on or after
+#'   the first reference date, lag + `k` <= `grid_max_lag`) that is not listed
+#'   was a zero-filled grid row there and gives `0`; outside the grid the term
+#'   is `NA`, as the row shift gave.
+#'
 #' @return A modified data frame with additional lagged columns.
 #'
 #' @importFrom dplyr %>% group_by arrange mutate across ungroup
 #' @importFrom rlang sym set_names
 #' @export
 add_lagged_terms <- function(df, value_col, refd_col, lag_col, lagged_term_list=1:7, temporal_resol = "weekly",
-                             start_lag = NULL) {
+                             start_lag = NULL, grid_max_lag = NULL) {
   check_lagged_term_list(lagged_term_list, temporal_resol)
 
   # Set time step based on resolution
@@ -164,19 +174,38 @@ add_lagged_terms <- function(df, value_col, refd_col, lag_col, lagged_term_list=
 
   df$report_date <- df[[refd_col]] + df[[lag_col]]
 
-  df <- df %>%
-    group_by(report_date) %>%  # Group by report_date
-    dplyr::arrange(!!sym(refd_col), .by_group = TRUE) %>%  # Use refd_col for sorting
-    dplyr::mutate(dplyr::across(
-      .cols = !!sym(value_col),
-      .fns = list(
-        !!!rlang::set_names(
-          lapply(lagged_term_list, function(x) ~ dplyr::lag(., x / timestep)),  # Apply lags, its the lag for timestep
-          paste0("lag", lagged_term_list )  # Dynamically name shifted columns
+  if (is.null(grid_max_lag)) {
+    df <- df %>%
+      group_by(report_date) %>%  # Group by report_date
+      dplyr::arrange(!!sym(refd_col), .by_group = TRUE) %>%  # Use refd_col for sorting
+      dplyr::mutate(dplyr::across(
+        .cols = !!sym(value_col),
+        .fns = list(
+          !!!rlang::set_names(
+            lapply(lagged_term_list, function(x) ~ dplyr::lag(., x / timestep)),  # Apply lags, its the lag for timestep
+            paste0("lag", lagged_term_list )  # Dynamically name shifted columns
+          )
         )
-      )
-    )) %>%
-    ungroup()
+      )) %>%
+      ungroup()
+  } else {
+    # Same row order as the grouped arrange above: report date, then reference date.
+    df <- as.data.frame(df)
+    df <- df[order(df$report_date, df[[refd_col]]), , drop = FALSE]
+    rownames(df) <- NULL
+    ref_num <- as.numeric(df[[refd_col]])
+    rep_num <- as.numeric(df$report_date)
+    key_scale <- 1e6
+    keys <- ref_num * key_scale + rep_num
+    first_reference <- min(ref_num)
+    for (k in lagged_term_list) {
+      value <- df[[value_col]][match((ref_num - k) * key_scale + rep_num, keys)]
+      inside <- (ref_num - k) >= first_reference & (df[[lag_col]] + k) <= grid_max_lag
+      value[is.na(value) & inside] <- 0
+      value[!inside] <- NA
+      df[[paste0(value_col, "_lag", k)]] <- value
+    }
+  }
 
   # ``start_lag`` may be one explicit lag shared by every episode or a
   # two-column lookup giving each reference date's first raw reporting lag.
@@ -476,6 +505,14 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   builds that lookup internally from each episode's first genuine raw report,
 #'   so later-starting episodes are not compared with zeros introduced by grid
 #'   completion.
+#' @param real_reference_dates_only Logical. `FALSE` (default) lays daily
+#'   reference dates out day by day, so with weekly reference dates on a daily
+#'   grid the other six weekdays are returned as zero-filled rows. `TRUE`
+#'   returns only the reference dates present in `df`, with the same values and
+#'   features for them (lag terms are looked up by date; see
+#'   [add_lagged_terms()]); this is much faster. It applies only when no 7-day
+#'   average is taken (`smoothed = TRUE` with daily data); otherwise every
+#'   daily reference date is still built, because the average spans them.
 #' @details Lag 7 is always added to `lagged_term_list`, because weekly-change
 #'   features are required downstream. Output rows have `lag < ref_lag`, and
 #'   raw date and lag columns are normalized to `reference_date`, `report_date`,
@@ -513,7 +550,8 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
                                suffixes=c(""), lagged_term_list = NULL, value_type="count",
                                temporal_resol="daily", smoothed=FALSE,
                                target_as_of_date = NULL,
-                               revision_start_lag = NULL) {
+                               revision_start_lag = NULL,
+                               real_reference_dates_only = FALSE) {
   if (value_type == "count") {
     if (length(value_col) > 1) warning("Multiple value column names provided; only the first one will be used.")
     if (length(unique(suffixes)) > 1) warning("Multiple suffixes provided; only the first one will be used.")
@@ -611,12 +649,17 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
   # to ref_lag - 1 + max(lagged_term_list) + 6. The grid keeps a generous
   # ref_lag + 100 days (more if a lag term needs it) and drops larger lags.
   max_feature_lag <- ref_lag + max(100, max(lagged_term_list) + 6)
+  # Only the reference dates present are needed when no 7-day average spans
+  # the days between them.
+  real_only <- isTRUE(real_reference_dates_only) && isTRUE(smoothed) &&
+    temporal_resol == "daily"
 
   dfList <- lapply(value_col, function(value_col) {
     filled_df <- fill_missing_updates(
       df, value_col, refd_col, lag_col, temporal_resol,
       max_report_override = effective_target_as_of_date,
-      max_lag = max_feature_lag
+      max_lag = max_feature_lag,
+      real_reference_dates_only = real_only
     )
     if (!(smoothed) & (temporal_resol == "daily")){
       filled_df <- add_7davs(filled_df, "value_raw", "reference_date", "lag")
@@ -624,7 +667,8 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
       filled_df$value_7dav = filled_df$value_raw
     }
     filled_df <- add_lagged_terms(filled_df, "value_7dav", "reference_date", "lag", lagged_term_list,
-                                  temporal_resol, start_lag = revision_start_lag)
+                                  temporal_resol, start_lag = revision_start_lag,
+                                  grid_max_lag = if (real_only) max_feature_lag else NULL)
     filled_df <- attach_target_lookup(filled_df, target_lookup)
     add_log_transformed(filled_df, lagged_term_list)
   })

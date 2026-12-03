@@ -16,7 +16,8 @@ data_preprocessing(
   temporal_resol = "daily",
   smoothed = FALSE,
   target_as_of_date = NULL,
-  revision_start_lag = NULL
+  revision_start_lag = NULL,
+  real_reference_dates_only = FALSE
 )
 }
 \arguments{
@@ -55,6 +56,15 @@ supplies the initial lag separately by reference date. \code{NULL} (default)
 builds that lookup internally from each episode's first genuine raw report,
 so later-starting episodes are not compared with zeros introduced by grid
 completion.}
+
+\item{real_reference_dates_only}{Logical. \code{FALSE} (default) lays daily
+reference dates out day by day, so with weekly reference dates on a daily
+grid the other six weekdays are returned as zero-filled rows. \code{TRUE}
+returns only the reference dates present in \code{df}, with the same values and
+features for them (lag terms are looked up by date; see
+\code{\link[=add_lagged_terms]{add_lagged_terms()}}); this is much faster. It applies only when no 7-day
+average is taken (\code{smoothed = TRUE} with daily data); otherwise every
+daily reference date is still built, because the average spans them.}
 }
 \value{
 A tibble containing the prepared reporting triangle and model
