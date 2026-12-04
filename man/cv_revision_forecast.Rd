@@ -30,7 +30,8 @@ cv_revision_forecast(
   genuine_training = TRUE,
   genuine_testing = TRUE,
   model_backend = c("quantreg", "quantgen"),
-  time_limit = NULL
+  time_limit = NULL,
+  revision_offset = FALSE
 )
 }
 \arguments{
@@ -119,6 +120,9 @@ model cache filenames.}
 
 \item{time_limit}{Optional solver time limit passed to the \code{quantgen}
 backend.}
+
+\item{revision_offset}{Logical; fit the remaining revision with the
+provisional value as a fixed offset (see \code{\link[=revision_forecast]{revision_forecast()}}).}
 }
 \value{
 A list with \code{best_lambda}, \code{best_gamma} and \code{best_lag_pad}, the

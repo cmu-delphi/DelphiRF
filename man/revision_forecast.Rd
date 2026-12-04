@@ -29,7 +29,8 @@ revision_forecast(
   train_models = TRUE,
   make_predictions = TRUE,
   model_backend = c("quantreg", "quantgen"),
-  time_limit = NULL
+  time_limit = NULL,
+  revision_offset = FALSE
 )
 }
 \arguments{
@@ -138,6 +139,14 @@ default, using standardized predictors and weighted lasso fits.
 
 \item{time_limit}{Optional solver time limit passed to the \code{quantgen}
 backend. It is ignored by the default \code{quantreg} backend.}
+
+\item{revision_offset}{Logical. When \code{TRUE}, the model is fitted to the
+remaining revision \eqn{R = Z^* - Z_\ell}{R = Z* - Z_l}, where
+\eqn{Z_\ell}{Z_l} is the provisional value at the target's smoothing
+level (\code{log_value_7dav} with \code{smoothed_target = TRUE}, \code{log_value_raw}
+otherwise), entered as a fixed offset (coefficient one, not penalized);
+predictions add \eqn{Z_\ell}{Z_l} back, so they stay on the target's
+working scale. \code{FALSE} (default) fits the target directly.}
 }
 \value{
 A tibble containing forecasts and, when the completed revision value
