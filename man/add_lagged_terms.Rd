@@ -11,7 +11,8 @@ add_lagged_terms(
   lag_col,
   lagged_term_list = 1:7,
   temporal_resol = "weekly",
-  start_lag = NULL
+  start_lag = NULL,
+  grid_max_lag = NULL
 )
 }
 \arguments{
@@ -33,6 +34,16 @@ initial-report lag, \eqn{l_{min}}, to every episode. A data frame supplies
 episode-specific initial lags and must contain the columns named by
 \code{refd_col} and \code{lag_col}, with one starting lag per reference date.
 \code{NULL} (default) uses the smallest lag present in \code{df}.}
+
+\item{grid_max_lag}{\code{NULL} (default) or the largest lag of a reporting grid
+that lists only the reference dates present (see
+\code{\link[=fill_missing_updates]{fill_missing_updates()}}'s \code{real_reference_dates_only}). With a value,
+each lag-\code{k} term is looked up by date -- the same report date's value of
+reference date \code{reference - k} -- instead of \code{k / timestep} rows back on a
+grid with every daily reference date. A date inside the grid (on or after
+the first reference date, lag + \code{k} <= \code{grid_max_lag}) that is not listed
+was a zero-filled grid row there and gives \code{0}; outside the grid the term
+is \code{NA}, as the row shift gave.}
 }
 \value{
 A modified data frame with additional lagged columns.

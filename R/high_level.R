@@ -61,6 +61,11 @@ bind_nowcast_results <- function(results, dropped) {
 #' @param smoothed Whether the supplied value is already smoothed.
 #' @param smoothed_target Whether to model the prepared seven-day-average
 #'   target. By default this follows `smoothed`.
+#' @param real_reference_dates_only Passed to [data_preprocessing()]. `TRUE`
+#'   builds only the reference dates present in `data` (much faster with weekly
+#'   reference dates on a daily grid, when `smoothed = TRUE`); the grid's
+#'   zero-filled reference dates in between are then not forecast. `FALSE`
+#'   (default) keeps them.
 #' @param model_save_dir Directory used for fitted-model caching.
 #' @param training_days Length of the training window in days.
 #' @param genuine_training Whether to fit only on usable raw observations.
@@ -87,7 +92,7 @@ delphirf_nowcast <- function(
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
-    time_limit = NULL, ...) {
+    time_limit = NULL, real_reference_dates_only = FALSE, ...) {
   value_type <- match.arg(value_type)
   temporal_resol <- match.arg(temporal_resol)
   model_backend <- match.arg(model_backend)
@@ -147,6 +152,7 @@ delphirf_nowcast <- function(
       lag_col = lag_col, ref_lag = ref_lag, suffixes = suffixes,
       lagged_term_list = lagged_term_list, value_type = value_type,
       temporal_resol = resolution, smoothed = smoothed,
+      real_reference_dates_only = real_reference_dates_only,
       target_as_of_date = as_of)
     if (!nrow(prepared)) next
     call_args <- c(list(
@@ -205,7 +211,7 @@ delphirf_backtest <- function(
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
-    time_limit = NULL, ...) {
+    time_limit = NULL, real_reference_dates_only = FALSE, ...) {
   value_type <- match.arg(value_type)
   temporal_resol <- match.arg(temporal_resol)
   model_backend <- match.arg(model_backend)
@@ -265,6 +271,7 @@ delphirf_backtest <- function(
       lag_col = lag_col, ref_lag = ref_lag, suffixes = suffixes,
       lagged_term_list = lagged_term_list, value_type = value_type,
       temporal_resol = resolution, smoothed = smoothed,
+      real_reference_dates_only = real_reference_dates_only,
       target_as_of_date = archive_end)
     if (!nrow(prepared)) next
     for (i in seq_along(test_dates)) {

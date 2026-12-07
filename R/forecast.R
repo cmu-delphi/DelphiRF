@@ -37,6 +37,13 @@
 #'   `"quantgen"` retains the previous optional solver.
 #' @param time_limit Optional solver time limit passed to the `quantgen`
 #'   backend. It is ignored by the default `quantreg` backend.
+#' @param revision_offset Logical. When `TRUE`, the model is fitted to the
+#'   remaining revision \eqn{R = Z^* - Z_\ell}{R = Z* - Z_l}, where
+#'   \eqn{Z_\ell}{Z_l} is the provisional value at the target's smoothing
+#'   level (`log_value_7dav` with `smoothed_target = TRUE`, `log_value_raw`
+#'   otherwise), entered as a fixed offset (coefficient one, not penalized);
+#'   predictions add \eqn{Z_\ell}{Z_l} back, so they stay on the target's
+#'   working scale. `FALSE` (default) fits the target directly.
 #' @template train_models-template
 #' @template make_predictions-template
 #' @template model_save_dir-template
@@ -84,7 +91,8 @@ revision_forecast <- function(train_data, test_data, taus,
                               train_models = TRUE,
                               make_predictions=TRUE,
                               model_backend = c("quantreg", "quantgen"),
-                              time_limit = NULL) {
+                              time_limit = NULL,
+                              revision_offset = FALSE) {
 
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
@@ -146,11 +154,15 @@ revision_forecast <- function(train_data, test_data, taus,
   } else {
     response <- "log_value_target"
   }
+  offset <- revision_offset_column(revision_offset, smoothed_target)
+  if (!is.null(offset) && !(offset %in% names(train_data) && offset %in% names(test_data))) {
+    stop("revision_offset = TRUE needs the offset column '", offset, "' in train_data and test_data.")
+  }
 
   basic_cols <- c("reference_date", "lag", "report_date")
   extra_cols <- c("value_slope_diff", "value_7dav_diff")
 
-  selected_train_cols <- c(basic_cols, params_list, extra_cols, response)
+  selected_train_cols <- c(basic_cols, params_list, extra_cols, response, offset)
   train_data <- train_data[, unique(selected_train_cols)] %>% drop_na()
 
   if (!nrow(train_data)) {
@@ -161,17 +173,18 @@ revision_forecast <- function(train_data, test_data, taus,
     return(tibble::tibble())
   }
 
-  dropped_test_rows <- incomplete_test_rows(test_data[0, , drop = FALSE], params_list)
+  needed <- unique(c(params_list, offset))
+  dropped_test_rows <- incomplete_test_rows(test_data[0, , drop = FALSE], needed)
   if (make_predictions) {
-    dropped_test_rows <- incomplete_test_rows(test_data, params_list)
+    dropped_test_rows <- incomplete_test_rows(test_data, needed)
     if (nrow(dropped_test_rows)) {
       message(sprintf(
         "%d test row(s) not forecast: missing predictor values [geo=%s lag_group=%s]",
         nrow(dropped_test_rows), geo, test_lag_group))
     }
     test_data <- test_data %>%
-      drop_na(!!!syms(c(params_list, basic_cols))) %>%
-      select(dplyr::all_of(c(basic_cols, params_list, response)))
+      drop_na(!!!syms(unique(c(needed, basic_cols)))) %>%
+      select(dplyr::all_of(unique(c(basic_cols, params_list, response, offset))))
   }
 
   # Fit (or load) one model per lambda-gamma combination; predict with each
@@ -193,7 +206,7 @@ revision_forecast <- function(train_data, test_data, taus,
       obj <- get_model(model_path, train_data, params_list, response, taus,
                        l, g, lp_solver, train_models,
                        model_backend = model_backend, time_limit = time_limit,
-                       fit_contract = fit_contract)
+                       fit_contract = fit_contract, offset = offset)
 
       # Every test row may lack a predictor; the models are still fitted
       # and saved, and this group then has no forecasts.
@@ -365,6 +378,8 @@ validate_training_end_date <- function(training_end_date, default,
 #'   [revision_forecast()].
 #' @param time_limit Optional solver time limit passed to the `quantgen`
 #'   backend.
+#' @param revision_offset Logical; fit the remaining revision with the
+#'   provisional value as a fixed offset (see [revision_forecast()]).
 #' @param model_save_dir Directory for the fold models. `NULL` (default) uses
 #'   a temporary directory removed on exit.
 #' @template indicator-template
@@ -408,7 +423,8 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
                                  genuine_training = TRUE,
                                  genuine_testing = TRUE,
                                  model_backend = c("quantreg", "quantgen"),
-                                 time_limit = NULL) {
+                                 time_limit = NULL,
+                                 revision_offset = FALSE) {
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
   working_scale <- check_working_scale(working_scale)
@@ -530,7 +546,8 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
             training_end_date = training_end_date,
             training_days = training_days,
             train_models = TRUE, make_predictions = TRUE,
-            model_backend = model_backend, time_limit = time_limit
+            model_backend = model_backend, time_limit = time_limit,
+            revision_offset = revision_offset
           )
 
           scores <- c(scores, mean(results$wis_working, na.rm=TRUE))
@@ -606,6 +623,8 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #'   `"quantgen"` preserves the previous optional implementation.
 #' @param time_limit Optional solver time limit passed to the `quantgen`
 #'   backend.
+#' @param revision_offset Logical; fit the remaining revision with the
+#'   provisional value as a fixed offset (see [revision_forecast()]).
 #' @param taus A numeric vector of quantiles for probabilistic forecasting.
 #'   Duplicate levels are removed while preserving first-occurrence order.
 #' @param lagged_term_list Optional numeric vector of positive lag values, in
@@ -672,7 +691,8 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
                      genuine_training=TRUE,
                      genuine_testing=TRUE,
                      model_backend = c("quantreg", "quantgen"),
-                     time_limit = NULL) {
+                     time_limit = NULL,
+                     revision_offset = FALSE) {
 
   taus <- normalize_taus(taus)
   testing_start_date <- as.Date(testing_start_date)
@@ -771,7 +791,8 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
       training_end_date = as.character(effective_training_end_date),
       training_days = training_days, train_models = train_models,
       make_predictions = make_predictions,
-      model_backend = model_backend, time_limit = time_limit
+      model_backend = model_backend, time_limit = time_limit,
+      revision_offset = revision_offset
     )
 
     test_data_list <- append(test_data_list, list(results))

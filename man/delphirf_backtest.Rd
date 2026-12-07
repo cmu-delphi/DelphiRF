@@ -24,6 +24,7 @@ delphirf_backtest(
   genuine_testing = FALSE,
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
+  real_reference_dates_only = FALSE,
   ...
 )
 }
@@ -74,6 +75,12 @@ completing the current reporting triangle.}
 \item{model_backend}{Quantile-regression backend.}
 
 \item{time_limit}{Optional solver time limit for the \code{quantgen} backend.}
+
+\item{real_reference_dates_only}{Passed to \code{\link[=data_preprocessing]{data_preprocessing()}}. \code{TRUE}
+builds only the reference dates present in \code{data} (much faster with weekly
+reference dates on a daily grid, when \code{smoothed = TRUE}); the grid's
+zero-filled reference dates in between are then not forecast. \code{FALSE}
+(default) keeps them.}
 
 \item{...}{Additional modeling arguments accepted by
 \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}}, such as \code{taus}, \code{test_lag_groups},

@@ -986,3 +986,77 @@ test_that("a constant training response is fitted and saved like any other", {
   # Every model is saved for later use.
   expect_length(list.files(cache, pattern = "[.]rds$", recursive = TRUE), 4L)
 })
+
+# ------------------------------------------------- simplex fallback for the interior-point solver
+lasso_objective <- function(x, y, tau, penalty, b) {
+  r <- y - drop(x %*% b)
+  sum(r * (tau - (r < 0))) + sum(penalty * abs(b)) / 2
+}
+
+simulated_lasso_data <- function(seed = 7) {
+  set.seed(seed)
+  x <- matrix(rnorm(400 * 4), ncol = 4, dimnames = list(NULL, paste0("x", 1:4)))
+  y <- drop(1 + x %*% c(0.5, -1, 0, 0.2) + rnorm(400))
+  list(x = x, y = y)
+}
+
+test_that("the simplex solves rq.fit.lasso's problem", {
+  d <- simulated_lasso_data()
+  design <- cbind(`(Intercept)` = 1, d$x)
+  penalty <- c(0, rep(5, 4))
+  for (tau in c(0.1, 0.5, 0.9)) {
+    interior <- quantreg::rq.fit.lasso(design, d$y, tau = tau, lambda = penalty)$coefficients
+    simplex <- lasso_by_simplex(design, d$y, tau, penalty)
+    expect_equal(simplex$solver, "simplex fallback")
+    expect_equal(unname(simplex$coefficients), unname(interior), tolerance = 1e-6)
+    expect_equal(lasso_objective(design, d$y, tau, penalty, simplex$coefficients),
+                 lasso_objective(design, d$y, tau, penalty, interior), tolerance = 1e-9)
+  }
+})
+
+test_that("a fit the interior-point solver completes is unchanged", {
+  d <- simulated_lasso_data()
+  local_mocked_bindings(lasso_by_simplex = function(...) stop("the fallback must not run"))
+  fit <- fit_quantreg_lasso(d$x, d$y, taus = c(0.1, 0.5, 0.9), lambda = 0.1)
+  # The same object as before the fallback existed: no solver record.
+  expect_named(unclass(fit), c("coefficients", "taus", "centers", "scales", "predictor_names",
+                               "fits", "training_weights", "dropped_predictors"))
+  expect_null(fit$solvers)
+})
+
+test_that("a singular-design failure is solved by the simplex fallback", {
+  d <- simulated_lasso_data()
+  reference <- fit_quantreg_lasso(d$x, d$y, taus = c(0.1, 0.5), lambda = 0.1)
+  original <- quantreg::rq.fit.lasso
+  local_mocked_bindings(
+    rq.fit.lasso = function(x, y, tau = 0.5, ...) {
+      if (tau == 0.5) stop("Error info =  10 in stepy2: singular design")
+      original(x, y, tau = tau, ...)
+    },
+    .package = "quantreg")
+  fit <- fit_quantreg_lasso(d$x, d$y, taus = c(0.1, 0.5), lambda = 0.1)
+  expect_equal(fit$solvers, c(tau0.1 = "interior point", tau0.5 = "simplex fallback"))
+  expect_match(fit$fits[[2]]$fallback_reason, "singular design")
+  # A fallback fit has the fields of an rq.fit.lasso result, then the solver record.
+  normal <- fit$fits[[1]]; fallback <- fit$fits[[2]]
+  expect_identical(names(fallback), c(names(normal), "solver", "fallback_reason"))
+  for (field in names(normal)) {
+    expect_identical(class(fallback[[field]]), class(normal[[field]]), info = field)
+    expect_identical(dim(fallback[[field]]), dim(normal[[field]]), info = field)
+    expect_identical(length(fallback[[field]]), length(normal[[field]]), info = field)
+  }
+  expect_identical(names(fallback$coefficients), names(normal$coefficients))
+  expect_identical(fallback$lambda, normal$lambda)
+  expect_true(all(is.na(fallback$it)))
+  expect_equal(fallback$residuals, reference$fits[[2]]$residuals, tolerance = 1e-6)
+  expect_identical(fit$coefficients[, "tau0.1"], reference$coefficients[, "tau0.1"])
+  expect_equal(fit$coefficients[, "tau0.5"], reference$coefficients[, "tau0.5"], tolerance = 1e-6)
+  expect_equal(predict(fit, d$x[1:5, ]), predict(reference, d$x[1:5, ]), tolerance = 1e-6)
+})
+
+test_that("other solver errors are still raised", {
+  d <- simulated_lasso_data()
+  local_mocked_bindings(rq.fit.lasso = function(...) stop("x and y don't match n"),
+                        .package = "quantreg")
+  expect_error(fit_quantreg_lasso(d$x, d$y, taus = 0.5), "don't match")
+})

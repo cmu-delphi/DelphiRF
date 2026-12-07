@@ -2,7 +2,8 @@ Package: DelphiRF
 Title: Delphi - Revision Forecast
 Version: 0.0.0.9001
 Authors@R: 
-    c(person("Jingjing", "Tang", email = "jtang2@andrew.cmu.edu", role = c("aut", "cre")))
+    c(person("Jingjing", "Tang", email = "jtang2@andrew.cmu.edu", role = c("aut", "cre")),
+      person("Nat", "DeFries", email = "ndefries@andrew.cmu.edu", role = "aut"))
 Maintainer: Jingjing Tang <jtang2@andrew.cmu.edu>
 Description: Forecasts the eventual value of public-health surveillance
     observations that are still subject to revision. From a revision archive

@@ -57,14 +57,26 @@ stop_on_conflicting_releases <- function(df, value_col, refd_col) {
 #' @param max_lag Optional largest reporting lag, in days, to keep on the grid.
 #'   `NULL` (default) keeps every lag. Carrying values forward along report
 #'   dates never needs a larger lag, so rows up to `max_lag` are unchanged.
+#' @param real_reference_dates_only Logical. `FALSE` (default) lays daily
+#'   reference dates out day by day, so reference dates absent from `df` are
+#'   grid rows filled with zero. `TRUE` keeps only the reference dates present
+#'   in `df` (their rows are unchanged). Weekly grids are unaffected.
 #' @return A data frame on the completed reporting grid with `value_raw`,
-#'   `reference_date`, `report_date`, and `lag` columns.
+#'   `reference_date`, `report_date`, and `lag` columns, ordered by report date
+#'   and then reference date.
+#'
+#' @details The grid is completed in long form: for each reference date, the
+#'   report dates from that reference date (or the first report date) up to
+#'   `max_lag`, each carrying the latest value reported on or before it. This
+#'   gives the same rows and values as pivoting the triangle to one column per
+#'   reference date and filling down, without building the wide table.
 #'
 #' @importFrom tidyr fill pivot_wider pivot_longer replace_na expand_grid
 #' @importFrom dplyr %>% select left_join mutate arrange distinct filter everything
 #' @export
 fill_missing_updates <- function(df, value_col, refd_col, lag_col, temporal_resol = "daily",
-                              max_report_override = NULL, max_lag = NULL) {
+                              max_report_override = NULL, max_lag = NULL,
+                              real_reference_dates_only = FALSE) {
   df <- df %>% distinct()  # Remove duplicates if any
 
   if (nrow(df) == 0) {
@@ -105,52 +117,65 @@ fill_missing_updates <- function(df, value_col, refd_col, lag_col, temporal_reso
     }
   }
 
-  # Create a complete grid of all combinations of reference_date and report_date
-  complete_grid <- tidyr::expand_grid(
-    .reference_date = all_reference_dates,
-    report_date = all_report_dates
-  )
-  names(complete_grid)[names(complete_grid) == ".reference_date"] <- refd_col
-  if (!is.null(max_lag)) {
-    # Keep only the lags needed downstream; a value is carried forward from
-    # smaller lags, so trimming larger ones changes nothing that is kept.
-    grid_lag <- as.numeric(complete_grid$report_date - complete_grid[[refd_col]])
-    complete_grid <- complete_grid[grid_lag <= max_lag, , drop = FALSE]
+  # Grid cells: for each reference date, the report dates on the grid from the
+  # reference date up to max_lag days after it (report >= reference).
+  rep_num <- as.numeric(all_report_dates)
+  max_lag_value <- if (is.null(max_lag)) Inf else max_lag
+  grid_cells <- function(ref_num) {
+    first <- findInterval(ref_num, rep_num, left.open = TRUE) + 1L
+    last <- if (is.finite(max_lag_value)) findInterval(ref_num + max_lag_value, rep_num) else
+      rep(length(rep_num), length(ref_num))
+    pmax(last - first + 1L, 0L)
   }
 
-  # Join with the original dataset and fill missing values
-  filled_df <- complete_grid %>%
-    left_join(df, by = c(refd_col, "report_date")) %>%
-    filter(report_date >= .data[[refd_col]])  # Keep only valid issue-reference pairs
-
-  pivot_df <- filled_df %>%
-    dplyr::arrange(.data[["report_date"]]) %>%
-    tidyr::pivot_wider(
-      id_cols = "report_date",
-      names_from = dplyr::all_of(refd_col),
-      values_from = dplyr::all_of(value_col)
-    )
-
-  # Check for irregular gaps
-  if (any(as.numeric(diff(pivot_df[["report_date"]]), units = "days") != gap)) {
-    stop("Risk exists in forward filling due to irregular gaps in lag values.")
+  # The report dates of the full grid's cells must be evenly spaced, as the
+  # carry-forward runs along them. Checked on every grid reference date, also
+  # when only the present ones are built below.
+  n_full <- grid_cells(as.numeric(all_reference_dates))
+  if (sum(n_full)) {
+    first_full <- findInterval(as.numeric(all_reference_dates), rep_num, left.open = TRUE) + 1L
+    covered <- rep_num[unique(sequence(n_full, from = first_full))]
+    if (any(diff(sort(covered)) != gap)) {
+      stop("Risk exists in forward filling due to irregular gaps in lag values.")
+    }
   }
 
-  # Forward fill missing values
-  pivot_df <- pivot_df %>% fill(everything(), .direction = "down")
+  if (isTRUE(real_reference_dates_only) && temporal_resol == "daily") {
+    all_reference_dates <- sort(unique(as.Date(df[[refd_col]])))
+  }
+  ref_num <- as.numeric(all_reference_dates)
+  n <- grid_cells(ref_num)
+  first <- findInterval(ref_num, rep_num, left.open = TRUE) + 1L
+  cell_ref <- rep(ref_num, n)
+  cell_rep <- rep_num[sequence(n, from = first)]
 
-  # Fill NAs with 0s
-  pivot_df[is.na(pivot_df)] <- 0
+  # Value of each cell: the latest report of its reference date on or before
+  # the cell's report date (a missing value is no update), zero before the
+  # first report. Cells are grouped by reference date, in report-date order.
+  key_scale <- 1e6
+  observed <- match(cell_ref * key_scale + cell_rep,
+                    as.numeric(df[[refd_col]]) * key_scale + as.numeric(df$report_date))
+  # Integer values stay integer (as the pivot kept them); anything else is numeric.
+  source_values <- df[[value_col]]
+  if (!is.integer(source_values)) source_values <- as.numeric(source_values)
+  value <- source_values[observed]
+  position <- seq_along(value)
+  latest <- cummax(ifelse(is.na(value), 0L, position))
+  group_start <- rep(cumsum(c(1L, n[-length(n)])), n)
+  filled <- rep(if (is.integer(source_values)) 0L else 0, length(value))
+  has_report <- latest >= group_start & latest > 0L
+  filled[has_report] <- value[latest[has_report]]
 
-  # Convert back to long format
-  backfill_df <- pivot_df %>%
-    tidyr::pivot_longer(-report_date, values_to = "value_raw", names_to = refd_col) %>%
-    mutate(
-      reference_date = as.Date(.data[[refd_col]]),
-      lag = as.numeric(report_date - reference_date)
-    ) %>%
-    filter(lag >= 0, lag <= if (is.null(max_lag)) Inf else max_lag)
-  return (as.data.frame(backfill_df))
+  # Long format ordered by report date, then reference date.
+  ord <- order(cell_rep, cell_ref)
+  backfill_df <- data.frame(report_date = as.Date(cell_rep[ord], origin = "1970-01-01"))
+  backfill_df[[refd_col]] <- as.character(as.Date(cell_ref[ord], origin = "1970-01-01"))
+  backfill_df$value_raw <- filled[ord]
+  backfill_df$reference_date <- as.Date(backfill_df[[refd_col]])
+  backfill_df$lag <- as.numeric(backfill_df$report_date - backfill_df$reference_date)
+  backfill_df <- backfill_df[backfill_df$lag >= 0 & backfill_df$lag <= max_lag_value, , drop = FALSE]
+  rownames(backfill_df) <- NULL
+  backfill_df
 }
 
 #' Get week of a month info according to a date

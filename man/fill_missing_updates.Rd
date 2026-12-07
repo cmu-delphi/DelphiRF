@@ -11,7 +11,8 @@ fill_missing_updates(
   lag_col,
   temporal_resol = "daily",
   max_report_override = NULL,
-  max_lag = NULL
+  max_lag = NULL,
+  real_reference_dates_only = FALSE
 )
 }
 \arguments{
@@ -34,10 +35,23 @@ updates should be generated.}
 \item{max_lag}{Optional largest reporting lag, in days, to keep on the grid.
 \code{NULL} (default) keeps every lag. Carrying values forward along report
 dates never needs a larger lag, so rows up to \code{max_lag} are unchanged.}
+
+\item{real_reference_dates_only}{Logical. \code{FALSE} (default) lays daily
+reference dates out day by day, so reference dates absent from \code{df} are
+grid rows filled with zero. \code{TRUE} keeps only the reference dates present
+in \code{df} (their rows are unchanged). Weekly grids are unaffected.}
 }
 \value{
 A data frame on the completed reporting grid with \code{value_raw},
-\code{reference_date}, \code{report_date}, and \code{lag} columns.
+\code{reference_date}, \code{report_date}, and \code{lag} columns, ordered by report date
+and then reference date.
+}
+\details{
+The grid is completed in long form: for each reference date, the
+report dates from that reference date (or the first report date) up to
+\code{max_lag}, each carrying the latest value reported on or before it. This
+gives the same rows and values as pivoting the triangle to one column per
+reference date and filling down, without building the wide table.
 }
 \description{
 Creates a complete reference-date/report-date grid, carries the latest
