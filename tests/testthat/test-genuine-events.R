@@ -1,31 +1,34 @@
 library(testthat)
 
 test_that("genuine-event filtering defaults are explicit", {
-  defaults <- formals(DelphiRF)
+  defaults <- formals(delphirf_nowcast_preprocessed)
   expect_identical(defaults$genuine_training, TRUE)
   expect_identical(defaults$genuine_testing, TRUE)
 
   argument_names <- names(defaults)
   expect_identical(
-    tail(argument_names, 4L),
-    c("genuine_training", "genuine_testing", "model_backend", "time_limit")
+    tail(argument_names, 6L),
+    c("genuine_training", "genuine_testing", "model_backend", "time_limit", "revision_offset",
+      "extra_params")
   )
+  expect_identical(defaults$revision_offset, FALSE)
   expect_identical(defaults$model_backend, quote(c("quantreg", "quantgen")))
 })
 
-test_that("DelphiRF requires genuine-event metadata by default", {
+test_that("delphirf_nowcast_preprocessed requires genuine-event metadata by default", {
   df <- data.frame(
     report_date = as.Date("2024-01-01"),
     target_date = as.Date("2024-01-02"),
     lag = 1L
   )
   expect_error(
-    DelphiRF(df, testing_start_date = as.Date("2024-01-02")),
+    delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-01-02"),
+             working_scale = "log_value"),
     "genuine_event column is required"
   )
 })
 
-test_that("DelphiRF validates genuine-event metadata", {
+test_that("delphirf_nowcast_preprocessed validates genuine-event metadata", {
   df <- data.frame(
     report_date = as.Date("2024-01-01"),
     target_date = as.Date("2024-01-02"),
@@ -33,12 +36,13 @@ test_that("DelphiRF validates genuine-event metadata", {
     genuine_event = 1L
   )
   expect_error(
-    DelphiRF(df, testing_start_date = as.Date("2024-01-02")),
+    delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-01-02"),
+             working_scale = "log_value"),
     "genuine_event must be a logical column"
   )
 })
 
-test_that("DelphiRF genuine-event switches independently filter training and testing", {
+test_that("preprocessed nowcasting independently filters training and testing", {
   cutoff <- as.Date("2024-02-01")
   n_train <- 20L
   n_test <- 4L
@@ -64,38 +68,42 @@ test_that("DelphiRF genuine-event switches independently filter training and tes
     .package = "DelphiRF"
   )
 
-  genuine <- DelphiRF(
-    df, testing_start_date = cutoff, test_lag_groups = 8,
+  genuine <- delphirf_nowcast_preprocessed(
+    df, testing_start_date = cutoff, working_scale = "log_value",
+    test_lag_groups = 8,
     lag_pad = 0, training_days = 30
   )
   expect_equal(nrow(genuine), 2L)
   expect_true(all(genuine$genuine_event))
-  expect_equal(unique(genuine$n_training_rows), 10L)
+  expect_equal(unique(genuine$n_training_rows), 11L)
   expect_true(all(genuine$all_training_rows_genuine))
 
-  all_training <- DelphiRF(
-    df, testing_start_date = cutoff, test_lag_groups = 8,
+  all_training <- delphirf_nowcast_preprocessed(
+    df, testing_start_date = cutoff, working_scale = "log_value",
+    test_lag_groups = 8,
     lag_pad = 0, training_days = 30,
     genuine_training = FALSE, genuine_testing = TRUE
   )
   expect_equal(nrow(all_training), 2L)
-  expect_equal(unique(all_training$n_training_rows), 20L)
+  expect_equal(unique(all_training$n_training_rows), 21L)
 
-  all_testing <- DelphiRF(
-    df, testing_start_date = cutoff, test_lag_groups = 8,
+  all_testing <- delphirf_nowcast_preprocessed(
+    df, testing_start_date = cutoff, working_scale = "log_value",
+    test_lag_groups = 8,
     lag_pad = 0, training_days = 30,
     genuine_training = TRUE, genuine_testing = FALSE
   )
   expect_equal(nrow(all_testing), 4L)
-  expect_equal(unique(all_testing$n_training_rows), 10L)
+  expect_equal(unique(all_testing$n_training_rows), 11L)
 
-  all_rows <- DelphiRF(
-    df, testing_start_date = cutoff, test_lag_groups = 8,
+  all_rows <- delphirf_nowcast_preprocessed(
+    df, testing_start_date = cutoff, working_scale = "log_value",
+    test_lag_groups = 8,
     lag_pad = 0, training_days = 30,
     genuine_training = FALSE, genuine_testing = FALSE
   )
   expect_equal(nrow(all_rows), 4L)
-  expect_equal(unique(all_rows$n_training_rows), 20L)
+  expect_equal(unique(all_rows$n_training_rows), 21L)
 })
 
 test_that("genuine_training fallback trains a lag group without genuine rows on all rows", {
@@ -104,7 +112,8 @@ test_that("genuine_training fallback trains a lag group without genuine rows on 
   df <- data.frame(
     reference_date = seq(cutoff - n_train, by = "day", length.out = n_train + 1L),
     report_date = c(seq(cutoff - n_train, cutoff - 1L, by = "day"), cutoff),
-    target_date = rep(cutoff, n_train + 1L),
+    # The test row's target matures after the origin, so it is not a training row.
+    target_date = c(rep(cutoff, n_train), cutoff + 1L),
     lag = rep(0L, n_train + 1L),
     genuine_event = c(rep(FALSE, n_train), TRUE),
     value_7dav = seq_len(n_train + 1L),
@@ -122,8 +131,11 @@ test_that("genuine_training fallback trains a lag group without genuine rows on 
     .package = "DelphiRF"
   )
   run <- function(genuine_training) {
-    DelphiRF(df, testing_start_date = cutoff, test_lag_groups = 0, lag_pad = 0,
-             training_days = 30, genuine_training = genuine_training)
+    delphirf_nowcast_preprocessed(
+      df, testing_start_date = cutoff, working_scale = "log_value",
+      test_lag_groups = 0, lag_pad = 0, training_days = 30,
+      genuine_training = genuine_training
+    )
   }
 
   expect_equal(nrow(run(TRUE)), 0L)
@@ -138,7 +150,7 @@ test_that("genuine_training fallback trains a lag group without genuine rows on 
   expect_equal(nrow(run("fallback")), 0L)
 })
 
-test_that("only DelphiRF accepts the genuine_training fallback", {
+test_that("only delphirf_nowcast_preprocessed accepts the genuine_training fallback", {
   df <- data.frame(
     report_date = as.Date("2024-01-01"),
     target_date = as.Date("2024-01-02"),
@@ -146,11 +158,13 @@ test_that("only DelphiRF accepts the genuine_training fallback", {
     genuine_event = TRUE
   )
   expect_error(
-    DelphiRF(df, testing_start_date = as.Date("2024-01-02"), genuine_training = "all"),
+    delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-01-02"),
+                                  working_scale = "log_value", genuine_training = "all"),
     'genuine_training must be TRUE, FALSE, or "fallback"'
   )
   expect_error(
-    cv_revision_forecast(df, test_lag = 1L, genuine_training = "fallback"),
+    cv_revision_forecast(df, test_lag = 1L, working_scale = "log_value",
+                         genuine_training = "fallback"),
     "genuine_training must be one non-missing logical value"
   )
 })
@@ -183,12 +197,14 @@ test_that("preprocessing metadata controls high-level training and testing", {
     .package = "DelphiRF"
   )
 
-  genuine <- DelphiRF(
-    processed, testing_start_date = cutoff, test_lag_groups = "0-2",
+  genuine <- delphirf_nowcast_preprocessed(
+    processed, testing_start_date = cutoff, working_scale = "log_value",
+    test_lag_groups = "0-2",
     lag_pad = 0, training_days = 30
   )
-  unfiltered <- DelphiRF(
-    processed, testing_start_date = cutoff, test_lag_groups = "0-2",
+  unfiltered <- delphirf_nowcast_preprocessed(
+    processed, testing_start_date = cutoff, working_scale = "log_value",
+    test_lag_groups = "0-2",
     lag_pad = 0, training_days = 30,
     genuine_training = FALSE, genuine_testing = FALSE
   )
@@ -221,13 +237,13 @@ test_that("cross-validation applies genuine-event switches before fitting", {
     revision_forecast = function(train_data, test_data, ...) {
       seen$training[[length(seen$training) + 1L]] <- train_data$genuine_event
       seen$testing[[length(seen$testing) + 1L]] <- test_data$genuine_event
-      data.frame(wis = 0)
+      data.frame(wis_working = 0)
     },
     .package = "DelphiRF"
   )
 
   cv_revision_forecast(
-    df, test_lag = 8L, taus = 0.5,
+    df, test_lag = 8L, taus = 0.5, working_scale = "log_value",
     lambda_candidates = 0.1, gamma_candidates = 0.1,
     lag_pad_candidates = 0, n_folds = 2,
     genuine_training = FALSE, genuine_testing = TRUE

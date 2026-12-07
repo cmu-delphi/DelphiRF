@@ -10,7 +10,9 @@ add_lagged_terms(
   refd_col,
   lag_col,
   lagged_term_list = 1:7,
-  temporal_resol = "weekly"
+  temporal_resol = "weekly",
+  start_lag = NULL,
+  grid_max_lag = NULL
 )
 }
 \arguments{
@@ -26,6 +28,22 @@ add_lagged_terms(
 
 \item{temporal_resol}{Character. Temporal resolution, either \code{"weekly"} or \code{"daily"}.
 Default is \code{"weekly"}. Determines how lag shifts are applied.}
+
+\item{start_lag}{Numeric, data frame, or \code{NULL}. A numeric value applies one
+initial-report lag, \eqn{l_{min}}, to every episode. A data frame supplies
+episode-specific initial lags and must contain the columns named by
+\code{refd_col} and \code{lag_col}, with one starting lag per reference date.
+\code{NULL} (default) uses the smallest lag present in \code{df}.}
+
+\item{grid_max_lag}{\code{NULL} (default) or the largest lag of a reporting grid
+that lists only the reference dates present (see
+\code{\link[=fill_missing_updates]{fill_missing_updates()}}'s \code{real_reference_dates_only}). With a value,
+each lag-\code{k} term is looked up by date -- the same report date's value of
+reference date \code{reference - k} -- instead of \code{k / timestep} rows back on a
+grid with every daily reference date. A date inside the grid (on or after
+the first reference date, lag + \code{k} <= \code{grid_max_lag}) that is not listed
+was a zero-filled grid row there and gives \code{0}; outside the grid the term
+is \code{NA}, as the row shift gave.}
 }
 \value{
 A modified data frame with additional lagged columns.
@@ -36,9 +54,13 @@ user-defined time steps and temporal resolution (daily or weekly).
 }
 \details{
 \itemize{
+\item The revision magnitude for lag \code{k} is
+\code{log(value_lagk + 1) - log(value_start_lagk + 1)}, where the start value is
+the value of the source episode at its corresponding \code{start_lag}.
 \item If \code{temporal_resol = "weekly"}, lag values are divided by 7 to match weekly steps.
 \item If \code{temporal_resol = "daily"}, lag values are applied directly.
 \item The function groups data by \code{report_date}, sorts it by \code{refd_col}, and applies lags.
-\item New lagged columns are named as \code{"lagX"}, where \code{X} is the lag value.
+\item For each lag \code{X}, the function creates \verb{<value_col>_lagX},
+\verb{<value_col>_start_lagX}, and \verb{log_delta_<value_col>_lagX}.
 }
 }

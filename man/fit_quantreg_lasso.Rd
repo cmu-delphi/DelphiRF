@@ -18,7 +18,8 @@ fit_quantreg_lasso(
 
 \item{y}{Numeric response vector.}
 
-\item{taus}{Quantile levels to fit.}
+\item{taus}{Quantile levels to fit. Duplicate levels are removed while
+preserving first-occurrence order.}
 
 \item{lambda}{Non-negative lasso penalty. The intercept is unpenalized.}
 
@@ -39,4 +40,21 @@ the check loss is positively homogeneous,
 Linearly dependent predictor columns are omitted during fitting and assigned
 zero coefficients in the returned model so that prediction still accepts the
 original predictor matrix.
+
+\code{rq.fit.lasso} uses quantreg's Frisch-Newton interior-point solver, which can
+stop with "singular design" on heavily tied data (for example many zero
+counts and duplicated rows) even when the design has full rank. Only for that
+failure, the same objective is solved with quantreg's simplex solver
+(\code{\link[quantreg:rq.fit.br]{quantreg::rq.fit.br()}}). \code{rq.fit.lasso} minimizes
+\code{sum_i rho_tau(y_i - x_i b) + sum_j lambda_j |b_j| / 2} (its penalty rows
+enter the dual with weight 1/2); each penalized coefficient \code{j} therefore
+contributes two pseudo-observations, rows \code{(lambda_j / 2) e_j} and
+\code{-(lambda_j / 2) e_j} with response 0, whose check losses add to
+\code{lambda_j |b_j| / 2} for every \code{tau}. A fit that the interior-point solver
+completes is returned unchanged, as the same object; a model that used the
+fallback records the solver of each quantile in \code{solvers}. A fallback entry
+of \code{fits} has the fields of an \code{rq.fit.lasso} result (\code{coefficients},
+\code{residuals}, \code{tau}, \code{lambda}, \code{it}), with \code{it} (iteration counts) \code{NA}
+because the simplex does not report them, followed by \code{solver} and
+\code{fallback_reason}.
 }

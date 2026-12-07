@@ -10,7 +10,8 @@ process_aux_triangle(
   lagged_term_list,
   temporal_resol,
   smoothed,
-  max_report_override = NULL
+  max_report_override = NULL,
+  max_lag = NULL
 )
 }
 \arguments{
@@ -27,6 +28,9 @@ primary signal).}
 \item{smoothed}{Logical; if \code{FALSE} and \code{temporal_resol == "daily"}, a 7-day
 moving average is computed. Otherwise \code{value_7dav} is set equal to
 \code{value_raw}.}
+
+\item{max_report_override, max_lag}{Passed to \code{\link[=fill_missing_updates]{fill_missing_updates()}}, so
+that the auxiliary grid ends on the same report date as the primary grid.}
 }
 \value{
 Data frame with columns \code{reference_date}, \code{report_date}, \code{lag}, and
@@ -39,4 +43,8 @@ Runs a single auxiliary data frame (one geo, one signal) through the
 fill → 7-day-average → lagged-terms → log-transform pipeline and
 renames all value-derived columns with a \verb{\{name\}_} prefix so they can
 be safely joined to the primary preprocessed data frame.
+}
+\details{
+The revision features of the auxiliary signal are measured from
+the smallest lag in its grid (\code{start_lag = NULL} in \code{\link[=add_lagged_terms]{add_lagged_terms()}}).
 }

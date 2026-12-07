@@ -2,7 +2,7 @@
 % Please edit documentation in R/model.R
 \name{create_params_list}
 \alias{create_params_list}
-\title{Create Parameters List}
+\title{Create a Predictor-Name Vector}
 \usage{
 create_params_list(
   train_data,
@@ -14,17 +14,21 @@ create_params_list(
 \arguments{
 \item{train_data}{Data frame containing training data, including lag values.}
 
-\item{lagged_term_list}{Numeric vector specifying the list of lags to be considered.}
+\item{lagged_term_list}{Numeric vector specifying the lags to be considered.}
 
 \item{temporal_resol}{Character; either "daily" or "weekly" resolution.}
 
 \item{extra_params}{Optional character vector of additional predictor
 columns, e.g. from \code{\link[=aux_feature_names]{aux_feature_names()}}.}
 }
+\value{
+A character vector naming the predictor columns.
+}
 \description{
-This function generates a list of parameter names based on the provided training data and lag list.
-It dynamically constructs parameter names using predefined constants and incorporates log lag adjustments
-when multiple lag values exist.
+This function generates a character vector of predictor names from the
+training data and requested lag values. It dynamically constructs the
+feature names and adds the inverse-lag predictor when the data contain more
+than one reporting lag.
 }
 \details{
 For daily data, all seven weekday indicators remain in the
