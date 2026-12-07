@@ -148,7 +148,8 @@ trains on all rows. Use \code{"fallback"} to predict a lag that is never
 reported, e.g. a placeholder for the current week before its first report.}
 
 \item{genuine_testing}{Logical; if \code{TRUE}, predict only rows whose
-\code{genuine_event} value is \code{TRUE}.}
+\code{genuine_event} value is \code{TRUE}, and placeholder rows (a \code{placeholder}
+column from \code{\link[=data_preprocessing]{data_preprocessing()}}). Placeholder rows never train.}
 
 \item{model_backend}{Quantile-regression backend. \code{"quantreg"} is the
 default, using standardized predictors and weighted lasso fits.

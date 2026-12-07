@@ -632,7 +632,8 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #'   trains on all rows. Use `"fallback"` to predict a lag that is never
 #'   reported, e.g. a placeholder for the current week before its first report.
 #' @param genuine_testing Logical; if `TRUE`, predict only rows whose
-#'   `genuine_event` value is `TRUE`.
+#'   `genuine_event` value is `TRUE`, and placeholder rows (a `placeholder`
+#'   column from [data_preprocessing()]). Placeholder rows never train.
 #' @param model_backend Quantile-regression backend. `"quantreg"` is the
 #'   default, using standardized predictors and weighted lasso fits.
 #'   `"quantgen"` preserves the previous optional implementation.
@@ -751,7 +752,8 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
     }
   }
 
-  geo_train_all <- df %>%
+  is_placeholder <- if ("placeholder" %in% names(df)) df$placeholder %in% TRUE else rep(FALSE, nrow(df))
+  geo_train_all <- df[!is_placeholder, , drop = FALSE] %>%
     dplyr::filter(.data$report_date <= testing_start_date) %>%
     dplyr::filter(.data$report_date <= effective_training_end_date) %>%
     dplyr::filter(.data$target_date <= effective_training_end_date) %>%
@@ -768,12 +770,11 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
   geo_train_data <- add_weights_related(geo_train_data, weight_anchors)
   if (training_fallback) geo_train_all <- add_weights_related(geo_train_all, weight_anchors)
 
-  geo_test_data <- df %>%
-    dplyr::filter(.data$report_date >= testing_start_date)
+  is_test_row <- df$report_date >= testing_start_date
   if (genuine_testing) {
-    geo_test_data <- geo_test_data %>%
-      dplyr::filter(!is.na(.data$genuine_event) & .data$genuine_event)
+    is_test_row <- is_test_row & ((df$genuine_event %in% TRUE) | is_placeholder)
   }
+  geo_test_data <- df[is_test_row, , drop = FALSE]
 
   test_data_list <- list()
   dropped_list <- list()

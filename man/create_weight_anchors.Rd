@@ -28,6 +28,7 @@ reporting context at the forecast origin. This function records that
 context: for every reporting lag it keeps the latest row reported on or
 before \code{forecast_origin}. All rows of \code{df} are eligible, including rows
 carried forward by \code{\link[=fill_missing_updates]{fill_missing_updates()}} and rows whose target has not
-yet matured; only rows reported after the origin, and rows whose
-\code{log_value_7dav} or \code{log_value_7dav_lag7} is missing, are excluded.
+yet matured; only rows reported after the origin, rows whose
+\code{log_value_7dav} or \code{log_value_7dav_lag7} is missing, and placeholder rows
+(a \code{placeholder} column from \code{\link[=data_preprocessing]{data_preprocessing()}}) are excluded.
 }

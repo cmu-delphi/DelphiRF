@@ -578,6 +578,14 @@ aux_feature_names <- function(name, lagged_term_list) {
 #'   Rows without a value of every auxiliary signal are dropped.
 #'   Use [aux_feature_names()] to obtain the resulting predictor column names
 #'   for [create_params_list()].
+#' @param placeholder_col Optional name of a logical column of `df` that marks
+#'   placeholder rows: reference dates that are not reported yet, with a missing
+#'   value, added so that they can be forecast. A placeholder keeps its
+#'   reference date although it has no usable value, has the value 0 (no report
+#'   yet), and starts its episode for the revision features. The result then has
+#'   a logical `placeholder` column. Placeholders are not genuine events: they
+#'   are test rows only (see [delphirf_nowcast_preprocessed()]), and
+#'   [create_weight_anchors()] skips them.
 #' @param target_as_of_date Optional date limiting target construction to
 #'   reports available on or before that date. When `NULL`, the maximum raw
 #'   report date is used.
@@ -634,7 +642,8 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
                                target_as_of_date = NULL,
                                revision_start_lag = NULL,
                                real_reference_dates_only = FALSE,
-                               aux_triangles = NULL) {
+                               aux_triangles = NULL,
+                               placeholder_col = NULL) {
   if (value_type == "count") {
     if (length(value_col) > 1) warning("Multiple value column names provided; only the first one will be used.")
     if (length(unique(suffixes)) > 1) warning("Multiple suffixes provided; only the first one will be used.")
@@ -690,6 +699,7 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
       ((6L - as.POSIXlt(raw_reference_dates)$wday) %% 7L)
   }
   usable_rows <- stats::complete.cases(df[, value_col, drop = FALSE])
+  if (!is.null(placeholder_col)) usable_rows <- usable_rows | df[[placeholder_col]] %in% TRUE
   eligible_reference_dates <- unique(raw_reference_dates[
     usable_rows & !is.na(raw_reference_dates)
   ])
@@ -706,12 +716,27 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
   genuine_event_lookup <- create_genuine_event_lookup(
     df, value_col, refd_col, lag_col, temporal_resol
   )
+  placeholder_lookup <- NULL
+  if (!is.null(placeholder_col)) {
+    # The lookup keeps only rows with values; a placeholder's value comes from
+    # the grid, so any value marks it here.
+    flagged <- df[df[[placeholder_col]] %in% TRUE, , drop = FALSE]
+    for (col in value_col) flagged[[col]] <- rep(0, nrow(flagged))
+    placeholder_lookup <- create_genuine_event_lookup(
+      flagged, value_col, refd_col, lag_col, temporal_resol
+    )
+    names(placeholder_lookup)[names(placeholder_lookup) == "genuine_event"] <- "placeholder"
+  }
   # Revision magnitudes are measured against each episode's initial genuine
   # report. Reporting cadence can change between reference dates, so one
   # dataset-wide minimum lag would compare later-starting episodes with a zero
   # introduced by grid completion.
-  if (is.null(revision_start_lag) && nrow(genuine_event_lookup) > 0) {
-    revision_start_lag <- genuine_event_lookup
+  # A placeholder starts its episode, so the revision features of rows that
+  # read it are measured from its value instead of being missing.
+  start_events <- rbind(genuine_event_lookup[, c("reference_date", "report_date")],
+                        placeholder_lookup[, c("reference_date", "report_date")])
+  if (is.null(revision_start_lag) && nrow(start_events) > 0) {
+    revision_start_lag <- start_events
     revision_start_lag[[lag_col]] <- as.numeric(
       revision_start_lag$report_date - revision_start_lag$reference_date)
     revision_start_lag <- revision_start_lag[, c("reference_date", lag_col), drop = FALSE]
@@ -791,6 +816,13 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
   )
   merged_df$genuine_event <- !is.na(merged_df$genuine_event) &
     merged_df$genuine_event
+  if (!is.null(placeholder_lookup)) {
+    merged_df <- dplyr::left_join(
+      merged_df, placeholder_lookup,
+      by = c("reference_date", "report_date")
+    )
+    merged_df$placeholder <- !is.na(merged_df$placeholder) & merged_df$placeholder
+  }
 
   for (aux_name in names(aux_triangles)) {
     aux_processed <- process_aux_triangle(
@@ -824,8 +856,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
 #' context: for every reporting lag it keeps the latest row reported on or
 #' before `forecast_origin`. All rows of `df` are eligible, including rows
 #' carried forward by [fill_missing_updates()] and rows whose target has not
-#' yet matured; only rows reported after the origin, and rows whose
-#' `log_value_7dav` or `log_value_7dav_lag7` is missing, are excluded.
+#' yet matured; only rows reported after the origin, rows whose
+#' `log_value_7dav` or `log_value_7dav_lag7` is missing, and placeholder rows
+#' (a `placeholder` column from [data_preprocessing()]) are excluded.
 #'
 #' @param df A data frame from [data_preprocessing()] with `report_date`,
 #'   `lag`, `log_value_7dav` and `log_value_7dav_lag7`. Pass the complete data,
@@ -849,6 +882,7 @@ create_weight_anchors <- function(df, forecast_origin, by = character()) {
   if (length(forecast_origin) != 1L || is.na(forecast_origin)) {
     stop("forecast_origin must be one valid date.")
   }
+  if ("placeholder" %in% colnames(df)) df <- df[!(df$placeholder %in% TRUE), , drop = FALSE]
   df %>%
     as.data.frame() %>%
     filter(as.Date(.data$report_date) <= forecast_origin,
