@@ -723,6 +723,8 @@ generate_filename <- function(indicator, signal,
 #' @param train_data Data frame containing training data, including lag values.
 #' @param lagged_term_list Numeric vector specifying the lags to be considered.
 #' @param temporal_resol Character; either "daily" or "weekly" resolution.
+#' @param extra_params Optional character vector of additional predictor
+#'   columns, e.g. from [aux_feature_names()].
 #' @details For daily data, all seven weekday indicators remain in the
 #'   preprocessed data, while the model parameter list omits `Sun_ref` and
 #'   `Sun_issue` to provide identifiable baseline categories.
@@ -730,7 +732,8 @@ generate_filename <- function(indicator, signal,
 #' @return A character vector naming the predictor columns.
 #' @export
 #'
-create_params_list <- function(train_data, lagged_term_list, temporal_resol) {
+create_params_list <- function(train_data, lagged_term_list, temporal_resol,
+                               extra_params = NULL) {
   params_list <- c(
     WEEK_ISSUES[1],
     Y7DAV,
@@ -747,5 +750,6 @@ create_params_list <- function(train_data, lagged_term_list, temporal_resol) {
     paste0(modeled_weekdays, "_issue")
   )
 
-  if (temporal_resol == "daily") c(params_list, weekday_params) else params_list
+  base_params <- if (temporal_resol == "daily") c(params_list, weekday_params) else params_list
+  c(base_params, extra_params)
 }

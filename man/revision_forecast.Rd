@@ -30,7 +30,8 @@ revision_forecast(
   make_predictions = TRUE,
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
-  revision_offset = FALSE
+  revision_offset = FALSE,
+  extra_params = NULL
 )
 }
 \arguments{
@@ -147,6 +148,10 @@ level (\code{log_value_7dav} with \code{smoothed_target = TRUE}, \code{log_value
 otherwise), entered as a fixed offset (coefficient one, not penalized);
 predictions add \eqn{Z_\ell}{Z_l} back, so they stay on the target's
 working scale. \code{FALSE} (default) fits the target directly.}
+
+\item{extra_params}{Optional character vector of additional predictor columns
+appended to the default parameter list, e.g. from \code{\link[=aux_feature_names]{aux_feature_names()}}.
+Ignored when \code{params_list} is given.}
 }
 \value{
 A tibble containing forecasts and, when the completed revision value

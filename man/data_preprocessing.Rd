@@ -17,7 +17,9 @@ data_preprocessing(
   smoothed = FALSE,
   target_as_of_date = NULL,
   revision_start_lag = NULL,
-  real_reference_dates_only = FALSE
+  real_reference_dates_only = FALSE,
+  aux_triangles = NULL,
+  placeholder_col = NULL
 )
 }
 \arguments{
@@ -65,6 +67,24 @@ features for them (lag terms are looked up by date; see
 \code{\link[=add_lagged_terms]{add_lagged_terms()}}); this is much faster. It applies only when no 7-day
 average is taken (\code{smoothed = TRUE} with daily data); otherwise every
 daily reference date is still built, because the average spans them.}
+
+\item{aux_triangles}{Named list of auxiliary reporting-triangle data frames.
+Each element must have columns \code{reference_date}, \code{report_date}, \code{lag}, and
+\code{value} (already filtered to the same single geo as \code{df}).  Each is run
+through the same fill → lag → log pipeline as the primary signal and
+joined to the result; columns are prefixed with the list element name.
+Rows without a value of every auxiliary signal are dropped.
+Use \code{\link[=aux_feature_names]{aux_feature_names()}} to obtain the resulting predictor column names
+for \code{\link[=create_params_list]{create_params_list()}}.}
+
+\item{placeholder_col}{Optional name of a logical column of \code{df} that marks
+placeholder rows: reference dates that are not reported yet, with a missing
+value, added so that they can be forecast. A placeholder keeps its
+reference date although it has no usable value, has the value 0 (no report
+yet), and starts its episode for the revision features. The result then has
+a logical \code{placeholder} column. Placeholders are not genuine events: they
+are test rows only (see \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}}), and
+\code{\link[=create_weight_anchors]{create_weight_anchors()}} skips them.}
 }
 \value{
 A tibble containing the prepared reporting triangle and model

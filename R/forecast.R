@@ -29,6 +29,9 @@
 #' @param params_list Character vector of predictor columns. These columns form
 #'   the model design matrix and, when supplied, replace automatic predictor
 #'   selection. When `NULL`, the vector is built by [create_params_list()].
+#' @param extra_params Optional character vector of additional predictor columns
+#'   appended to the default parameter list, e.g. from [aux_feature_names()].
+#'   Ignored when `params_list` is given.
 #' @param lagged_term_list A numeric vector specifying the lag values for which reported
 #'                 values on the reference date are considered in model training.
 #' @param temporal_resol Character; either `"daily"` or `"weekly"` resolution.
@@ -92,7 +95,8 @@ revision_forecast <- function(train_data, test_data, taus,
                               make_predictions=TRUE,
                               model_backend = c("quantreg", "quantgen"),
                               time_limit = NULL,
-                              revision_offset = FALSE) {
+                              revision_offset = FALSE,
+                              extra_params = NULL) {
 
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
@@ -127,7 +131,7 @@ revision_forecast <- function(train_data, test_data, taus,
 
   check_lagged_term_list(lagged_term_list, temporal_resol)
   if (is.null(params_list)) {
-    params_list <- create_params_list(train_data, lagged_term_list, temporal_resol)
+    params_list <- create_params_list(train_data, lagged_term_list, temporal_resol, extra_params)
   }
 
   # Settings a cached model must share with this call before it is reused
@@ -265,10 +269,17 @@ incomplete_test_rows <- function(test_data, params_list) {
 }
 
 validate_genuine_event_options <- function(df, genuine_training,
-                                           genuine_testing) {
-  if (!is.logical(genuine_training) || length(genuine_training) != 1L ||
-      is.na(genuine_training)) {
-    stop("genuine_training must be one non-missing logical value.")
+                                           genuine_testing,
+                                           allow_training_fallback = FALSE) {
+  if (allow_training_fallback && identical(genuine_training, "fallback")) {
+    genuine_training <- TRUE
+  } else if (!is.logical(genuine_training) || length(genuine_training) != 1L ||
+             is.na(genuine_training)) {
+    stop(if (allow_training_fallback) {
+      'genuine_training must be TRUE, FALSE, or "fallback".'
+    } else {
+      "genuine_training must be one non-missing logical value."
+    })
   }
   if (!is.logical(genuine_testing) || length(genuine_testing) != 1L ||
       is.na(genuine_testing)) {
@@ -612,12 +623,17 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #'   `report_date` columns.
 #' @param testing_start_date A character or Date object giving the forecast
 #'   origin.
-#' @param genuine_training Logical; if `TRUE`, train only on rows whose
-#'   `genuine_event` value is `TRUE`. These are raw reports with usable
-#'   observed values, including unchanged repeated reports; raw-but-missing
-#'   reports and grid-created rows are excluded.
+#' @param genuine_training `TRUE`, `FALSE`, or `"fallback"`. If `TRUE`, train
+#'   only on rows whose `genuine_event` value is `TRUE`. These are raw reports
+#'   with usable observed values, including unchanged repeated reports;
+#'   raw-but-missing reports and grid-created rows are excluded. If `FALSE`,
+#'   train on all rows, including grid-completed ones. If `"fallback"`, train
+#'   like `TRUE`, except that a test lag group with no genuine training rows
+#'   trains on all rows. Use `"fallback"` to predict a lag that is never
+#'   reported, e.g. a placeholder for the current week before its first report.
 #' @param genuine_testing Logical; if `TRUE`, predict only rows whose
-#'   `genuine_event` value is `TRUE`.
+#'   `genuine_event` value is `TRUE`, and placeholder rows (a `placeholder`
+#'   column from [data_preprocessing()]). Placeholder rows never train.
 #' @param model_backend Quantile-regression backend. `"quantreg"` is the
 #'   default, using standardized predictors and weighted lasso fits.
 #'   `"quantgen"` preserves the previous optional implementation.
@@ -633,6 +649,8 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #'   columns form the model design matrix and, when supplied, replace automatic
 #'   predictor selection. When `NULL`, the vector is built by
 #'   [create_params_list()].
+#' @param extra_params Optional character vector of additional predictor columns
+#'   passed to [revision_forecast()].
 #' @param test_lag_groups A vector of test lag groups to process. When `NULL`,
 #'   [TEST_LAG_GROUPS_DAILY] or [TEST_LAG_GROUPS_WEEKLY] is selected from
 #'   `temporal_resol`.
@@ -692,13 +710,17 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
                      genuine_testing=TRUE,
                      model_backend = c("quantreg", "quantgen"),
                      time_limit = NULL,
-                     revision_offset = FALSE) {
+                     revision_offset = FALSE,
+                     extra_params = NULL) {
 
   taus <- normalize_taus(taus)
   testing_start_date <- as.Date(testing_start_date)
   model_backend <- match.arg(model_backend)
   working_scale <- check_working_scale(working_scale)
-  validate_genuine_event_options(df, genuine_training, genuine_testing)
+  validate_genuine_event_options(df, genuine_training, genuine_testing,
+                                 allow_training_fallback = TRUE)
+  training_fallback <- identical(genuine_training, "fallback")
+  genuine_training <- !isFALSE(genuine_training)
 
   effective_training_end_date <- validate_training_end_date(
     training_end_date,
@@ -730,11 +752,13 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
     }
   }
 
-  geo_train_data <- df %>%
+  is_placeholder <- if ("placeholder" %in% names(df)) df$placeholder %in% TRUE else rep(FALSE, nrow(df))
+  geo_train_all <- df[!is_placeholder, , drop = FALSE] %>%
     dplyr::filter(.data$report_date <= testing_start_date) %>%
     dplyr::filter(.data$report_date <= effective_training_end_date) %>%
     dplyr::filter(.data$target_date <= effective_training_end_date) %>%
     dplyr::filter(.data$target_date > effective_training_end_date - training_days)
+  geo_train_data <- geo_train_all
   if (genuine_training) {
     geo_train_data <- geo_train_data %>%
       dplyr::filter(!is.na(.data$genuine_event) & .data$genuine_event)
@@ -744,13 +768,13 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
   # whether or not its target has matured or it is a genuine report.
   weight_anchors <- create_weight_anchors(df, testing_start_date)
   geo_train_data <- add_weights_related(geo_train_data, weight_anchors)
+  if (training_fallback) geo_train_all <- add_weights_related(geo_train_all, weight_anchors)
 
-  geo_test_data <- df %>%
-    dplyr::filter(.data$report_date >= testing_start_date)
+  is_test_row <- df$report_date >= testing_start_date
   if (genuine_testing) {
-    geo_test_data <- geo_test_data %>%
-      dplyr::filter(!is.na(.data$genuine_event) & .data$genuine_event)
+    is_test_row <- is_test_row & ((df$genuine_event %in% TRUE) | is_placeholder)
   }
+  geo_test_data <- df[is_test_row, , drop = FALSE]
 
   test_data_list <- list()
   dropped_list <- list()
@@ -771,6 +795,11 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
     g <- handle_hyperparam(gamma, test_lag_group)
 
     train_data <- data_filteration(test_lag, geo_train_data, l_p)
+    # A lag that is never reported has no genuine rows; its only training
+    # rows are grid-completed.
+    if (training_fallback && nrow(train_data) == 0) {
+      train_data <- data_filteration(test_lag, geo_train_all, l_p)
+    }
     # Sparse reporting cadences can leave an individual lag group with too
     # few genuine revisions. Skip that group instead of aborting the entire
     # location/origin forecast; revision_forecast() requires at least 10 rows.
@@ -782,6 +811,7 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
       train_data = train_data, test_data = test_data, taus = taus,
       smoothed_target = smoothed_target,
       lagged_term_list = lagged_term_list, params_list = params_list,
+      extra_params = extra_params,
       temporal_resol = temporal_resol,
       lambda = l, gamma = g, lp_solver = lp_solver,
       test_lag_group = test_lag_group, geo = geo, value_type = value_type,

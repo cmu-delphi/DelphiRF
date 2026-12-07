@@ -33,7 +33,8 @@ delphirf_nowcast_preprocessed(
   genuine_testing = TRUE,
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
-  revision_offset = FALSE
+  revision_offset = FALSE,
+  extra_params = NULL
 )
 }
 \arguments{
@@ -137,13 +138,18 @@ window, target lag, or training data; see \code{\link[=get_model]{get_model()}})
 \item{make_predictions}{Logical; when \code{TRUE}, forecast the test rows.
 When \code{FALSE}, only fit (or load) and cache the models.}
 
-\item{genuine_training}{Logical; if \code{TRUE}, train only on rows whose
-\code{genuine_event} value is \code{TRUE}. These are raw reports with usable
-observed values, including unchanged repeated reports; raw-but-missing
-reports and grid-created rows are excluded.}
+\item{genuine_training}{\code{TRUE}, \code{FALSE}, or \code{"fallback"}. If \code{TRUE}, train
+only on rows whose \code{genuine_event} value is \code{TRUE}. These are raw reports
+with usable observed values, including unchanged repeated reports;
+raw-but-missing reports and grid-created rows are excluded. If \code{FALSE},
+train on all rows, including grid-completed ones. If \code{"fallback"}, train
+like \code{TRUE}, except that a test lag group with no genuine training rows
+trains on all rows. Use \code{"fallback"} to predict a lag that is never
+reported, e.g. a placeholder for the current week before its first report.}
 
 \item{genuine_testing}{Logical; if \code{TRUE}, predict only rows whose
-\code{genuine_event} value is \code{TRUE}.}
+\code{genuine_event} value is \code{TRUE}, and placeholder rows (a \code{placeholder}
+column from \code{\link[=data_preprocessing]{data_preprocessing()}}). Placeholder rows never train.}
 
 \item{model_backend}{Quantile-regression backend. \code{"quantreg"} is the
 default, using standardized predictors and weighted lasso fits.
@@ -154,6 +160,9 @@ backend.}
 
 \item{revision_offset}{Logical; fit the remaining revision with the
 provisional value as a fixed offset (see \code{\link[=revision_forecast]{revision_forecast()}}).}
+
+\item{extra_params}{Optional character vector of additional predictor columns
+passed to \code{\link[=revision_forecast]{revision_forecast()}}.}
 }
 \value{
 A tibble containing the available forecasts across requested lag
