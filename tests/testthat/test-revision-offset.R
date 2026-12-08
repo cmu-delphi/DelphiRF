@@ -58,7 +58,11 @@ test_that("the offset fit predicts provisional value plus the fitted remaining r
   expect_equal(with_offset$predicted_tau0.5, exp(working) - 1, tolerance = 1e-6)
 })
 
-test_that("revision_offset = TRUE is the default", {
+test_that("revision_offset = TRUE is the default of every forecasting entry point", {
+  for (f in c("revision_forecast", "revision_forecast_multi", "cv_revision_forecast",
+              "delphirf_nowcast_preprocessed")) {
+    expect_identical(formals(getFromNamespace(f, "DelphiRF"))$revision_offset, TRUE, label = f)
+  }
   fixture <- offset_fixture()
   expect_identical(run_offset_fixture(fixture), run_offset_fixture(fixture, revision_offset = TRUE))
 })

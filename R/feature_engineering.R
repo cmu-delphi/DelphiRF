@@ -76,7 +76,7 @@ add_weekofmonth <- function(df, time_col, wm = WEEK_ISSUES) {
 #'   [fill_missing_updates()] these are the first six reference dates of the
 #'   series, at every lag.
 #'
-#' @importFrom dplyr group_by arrange mutate ungroup
+#' @importFrom dplyr group_by mutate ungroup
 #'
 #' @return A modified data frame with an additional `value_7dav` column.
 #'
@@ -122,6 +122,15 @@ check_lagged_term_list <- function(lagged_term_list, temporal_resol) {
   invisible(TRUE)
 }
 
+# The lagged terms used when none are given: days 1 and 7 for daily data,
+# 7 and 14 for weekly data.
+default_lagged_term_list <- function(lagged_term_list, temporal_resol) {
+  if (!is.null(lagged_term_list)) return(lagged_term_list)
+  if (identical(temporal_resol, "daily")) return(c(1, 7))
+  if (identical(temporal_resol, "weekly")) return(c(7, 14))
+  stop("Invalid temporal_resol value. Choose 'weekly' or 'daily'.")
+}
+
 #' Add Lagged Terms Based on Temporal Resolution
 #'
 #' This function creates lagged versions of a specified value column based on
@@ -162,8 +171,8 @@ check_lagged_term_list <- function(lagged_term_list, temporal_resol) {
 #'
 #' @return A modified data frame with additional lagged columns.
 #'
-#' @importFrom dplyr %>% group_by arrange mutate across ungroup
-#' @importFrom rlang sym set_names
+#' @importFrom dplyr %>% group_by mutate across ungroup
+#' @importFrom rlang sym
 #' @export
 add_lagged_terms <- function(df, value_col, refd_col, lag_col, lagged_term_list=1:7, temporal_resol = "weekly",
                              start_lag = NULL, grid_max_lag = NULL) {
@@ -350,8 +359,8 @@ create_target_lookup <- function(df, value_col, refd_col, lag_col, ref_lag,
 
 attach_target_lookup <- function(df, target_lookup) {
   target_values <- df %>%
-    select(reference_date, target_date = report_date,
-           value_target = value_raw, value_target_7dav = value_7dav)
+    dplyr::select(reference_date, target_date = report_date,
+                  value_target = value_raw, value_target_7dav = value_7dav)
   attached <- df %>%
     left_join(target_lookup, by = "reference_date") %>%
     left_join(target_values, by = c("reference_date", "target_date"))
@@ -575,16 +584,7 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     }
   }
 
-  # Check lagged_term_list
-  if (is.null(lagged_term_list)) {
-    if (temporal_resol == "daily") {
-      lagged_term_list <- c(1, 7)
-    } else if (temporal_resol == "weekly") {
-      lagged_term_list <- c(7, 14)
-    } else {
-      stop("Invalid temporal_resol value. Choose 'weekly' or 'daily'.")
-    }
-  }
+  lagged_term_list <- default_lagged_term_list(lagged_term_list, temporal_resol)
   if (!7 %in% lagged_term_list) {
     lagged_term_list <- c(lagged_term_list, 7)
   } # Make sure we always have the lagged term from last week

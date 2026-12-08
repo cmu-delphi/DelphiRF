@@ -20,7 +20,7 @@ normalize_taus <- function(taus) {
 #'   for left padding and the second for right padding.
 #' @return The rows whose reporting lag falls in the padded lag interval.
 #'
-#' @importFrom rlang .data .env
+#' @importFrom rlang .data
 #'
 #' @export
 data_filteration <- function(test_lag, data, lag_pad) {
@@ -258,6 +258,13 @@ offset_response <- function(train_data, response, offset = NULL) {
   y - as.numeric(train_data[[offset]])
 }
 
+# Stop unless both frames hold the offset column (when there is one).
+check_offset_columns <- function(offset, train_data, test_data) {
+  if (!is.null(offset) && !(offset %in% names(train_data) && offset %in% names(test_data))) {
+    stop("revision_offset = TRUE needs the offset column '", offset, "' in train_data and test_data.")
+  }
+}
+
 # The offset column of `revision_offset = TRUE`: the provisional value at the
 # smoothing level of the target (log_value_7dav for the seven-day-average
 # target, log_value_raw otherwise).
@@ -450,10 +457,7 @@ get_model <- function(model_path, train_data, covariates, response, taus,
                       time_limit = NULL, fit_contract = list(), offset = NULL,
                       extras_penalty = "fixed", extras_c = 1.1, extras_clip = NULL) {
   model_backend <- match.arg(model_backend)
-  x <- as.matrix(train_data[covariates])
-  storage.mode(x) <- "double"
-  y <- offset_response(train_data, response, offset)
-  weights <- observation_weights(train_data, gamma)
+  inputs <- model_inputs(train_data, covariates, response, offset, gamma)
   # The offset enters the contract only when used, so models fitted without
   # one keep their cache names.
   if (!is.null(offset)) fit_contract <- c(fit_contract, list(offset = offset))
@@ -465,7 +469,8 @@ get_model <- function(model_path, train_data, covariates, response, taus,
     model_backend = model_backend,
     lp_solver = if (model_backend == "quantgen") lp_solver else NA_character_,
     feature_schema = FEATURE_SCHEMA_VERSION,
-    data_fingerprint = rlang::hash(list(x = unname(x), y = y, weights = weights))
+    data_fingerprint = rlang::hash(list(x = unname(inputs$x), y = inputs$y,
+                                        weights = inputs$weights))
   ))
   model_path <- sub("\\.rds$", paste0("_c", substr(rlang::hash(contract), 1L, 8L), ".rds"),
                     model_path)
@@ -474,30 +479,10 @@ get_model <- function(model_path, train_data, covariates, response, taus,
     if (!train_models && !file.exists(model_path)) {
       warning(str_interp("user requested use of cached model but file ${model_path} does not exist; training new model"))
     }
-    if (model_backend == "quantreg") {
-      obj <- fit_quantreg_lasso(
-        x, y, taus = taus, lambda = lambda, case_weights = weights,
-        standardize = TRUE, extras_penalty = extras_penalty, extras_c = extras_c
-      )
-    } else {
-      if (!requireNamespace("quantgen", quietly = TRUE)) {
-        stop("The optional 'quantgen' package is required only when model_backend='quantgen'. ",
-             "Install quantgen or use the default model_backend='quantreg'.")
-      }
-      quantgen_args <- list(
-        x, y, tau = taus, lambda = lambda, standardize = TRUE,
-        lp_solver = lp_solver, intercept = TRUE, weights = weights
-      )
-      if (!is.null(time_limit)) quantgen_args$time_limit <- time_limit
-      obj <- do.call(quantgen::quantile_lasso, quantgen_args)
-    }
-
-    attr(obj, "gamma") <- gamma
-    attr(obj, "lambda") <- lambda
-    attr(obj, "lp_solver") <- lp_solver
-    attr(obj, "model_backend") <- model_backend
-    attr(obj, "offset") <- offset
-    if (!is.null(extras_clip)) attr(obj, "extras_clip") <- extras_clip_bounds(x, extras_clip)
+    obj <- fit_model(inputs, taus, lambda, gamma, lp_solver, model_backend,
+                     time_limit = time_limit, offset = offset,
+                     extras_penalty = extras_penalty, extras_c = extras_c,
+                     extras_clip = extras_clip)
     attr(obj, "fit_contract") <- contract
     save_model_atomically(obj, model_path)
   } else {
@@ -508,6 +493,47 @@ get_model <- function(model_path, train_data, covariates, response, taus,
   attr(obj, "model_path") <- model_path
 
   return(obj)
+}
+
+# The design matrix, response (minus the offset, if any) and observation
+# weights of one fit.
+model_inputs <- function(train_data, covariates, response, offset, gamma) {
+  x <- as.matrix(train_data[covariates])
+  storage.mode(x) <- "double"
+  list(x = x, y = offset_response(train_data, response, offset),
+       weights = observation_weights(train_data, gamma))
+}
+
+# Fit one model with the chosen backend and attach the attributes that
+# get_prediction() reads. get_model() adds the contract and caches it;
+# revision_forecast_multi() also uses it directly for unsaved and bundled fits.
+fit_model <- function(inputs, taus, lambda, gamma, lp_solver, model_backend,
+                      time_limit = NULL, offset = NULL, extras_penalty = "fixed",
+                      extras_c = 1.1, extras_clip = NULL) {
+  if (model_backend == "quantreg") {
+    obj <- fit_quantreg_lasso(
+      inputs$x, inputs$y, taus = taus, lambda = lambda, case_weights = inputs$weights,
+      standardize = TRUE, extras_penalty = extras_penalty, extras_c = extras_c
+    )
+  } else {
+    if (!requireNamespace("quantgen", quietly = TRUE)) {
+      stop("The optional 'quantgen' package is required only when model_backend='quantgen'. ",
+           "Install quantgen or use the default model_backend='quantreg'.")
+    }
+    quantgen_args <- list(
+      inputs$x, inputs$y, tau = taus, lambda = lambda, standardize = TRUE,
+      lp_solver = lp_solver, intercept = TRUE, weights = inputs$weights
+    )
+    if (!is.null(time_limit)) quantgen_args$time_limit <- time_limit
+    obj <- do.call(quantgen::quantile_lasso, quantgen_args)
+  }
+  attr(obj, "gamma") <- gamma
+  attr(obj, "lambda") <- lambda
+  attr(obj, "lp_solver") <- lp_solver
+  attr(obj, "model_backend") <- model_backend
+  attr(obj, "offset") <- offset
+  if (!is.null(extras_clip)) attr(obj, "extras_clip") <- extras_clip_bounds(inputs$x, extras_clip)
+  obj
 }
 
 #' Fit weighted lasso quantile regressions with quantreg

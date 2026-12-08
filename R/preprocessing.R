@@ -71,8 +71,7 @@ stop_on_conflicting_releases <- function(df, value_col, refd_col) {
 #'   gives the same rows and values as pivoting the triangle to one column per
 #'   reference date and filling down, without building the wide table.
 #'
-#' @importFrom tidyr fill pivot_wider pivot_longer replace_na expand_grid
-#' @importFrom dplyr %>% select left_join mutate arrange distinct filter everything
+#' @importFrom dplyr %>% distinct
 #' @export
 fill_missing_updates <- function(df, value_col, refd_col, lag_col, temporal_resol = "daily",
                               max_report_override = NULL, max_lag = NULL,

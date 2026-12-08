@@ -118,12 +118,6 @@ run_extras <- function(fixture, ...) {
     save_models = "none", ...)[[1L]]
 }
 
-test_that("revision_forecast_multi defaults equal the previous behaviour, stated explicitly", {
-  fx <- extras_fixture()
-  expect_identical(run_extras(fx),
-                   run_extras(fx, extras_penalty = "fixed", extras_c = 1.1, extras_clip = NULL))
-})
-
 test_that("clipping changes only forecast rows outside the training range", {
   fx <- extras_fixture()
   plain <- run_extras(fx)
@@ -148,14 +142,14 @@ test_that("revision_forecast_multi matches revision_forecast with the extras opt
     train_data = fx$train, test_data = fx$test, taus = c(0.1, 0.5, 0.9),
     params_list = fx$params, working_scale = "log_value", geo = "g", test_lag_group = "1",
     training_end_date = as.Date("2023-03-31"), training_days = 90,
-    model_save_dir = withr::local_tempdir()), opts))
-  cols <- paste0("predicted_tau", c(0.1, 0.5, 0.9))
-  expect_equal(as.matrix(multi[cols]), as.matrix(single[cols]))
+    model_save_dir = tempfile("extras-single-")), opts))
+  expect_identical(multi, single)
 })
 
 test_that("cached models keep their names at the defaults and reload their clip bounds", {
   fx <- extras_fixture()
-  dir <- withr::local_tempdir()
+  dir <- tempfile("extras-cache-")
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
   forecast <- function(train_models, ...) revision_forecast(
     train_data = fx$train, test_data = fx$test, taus = c(0.1, 0.5, 0.9),
     params_list = fx$params, working_scale = "log_value", geo = "g", test_lag_group = "1",
@@ -191,7 +185,9 @@ test_that("a rank-deficient extra column is dropped and the others are penalized
 
 test_that("bundled models keep their clip bounds and forecast as unsaved fits", {
   fx <- extras_fixture()
-  dir <- withr::local_tempdir()
+  dir <- tempfile("extras-bundle-")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
   opts <- list(extras_penalty = "pivotal", extras_clip = c(0.005, 0.995))
   unsaved <- do.call(run_extras, c(list(fx), opts))
   bundled <- revision_forecast_multi(

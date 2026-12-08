@@ -71,9 +71,7 @@
 #'   reason, in the `"dropped_test_rows"` attribute (see
 #'   [incomplete_test_rows()]), and their count is reported with `message()`.
 #'
-#' @importFrom dplyr %>% select bind_rows
-#' @importFrom tidyr drop_na
-#' @importFrom rlang syms
+#' @importFrom dplyr %>%
 #' @export
 revision_forecast <- function(train_data, test_data, taus,
                               smoothed_target=TRUE,
@@ -120,39 +118,14 @@ revision_forecast <- function(train_data, test_data, taus,
     stop("Not enough data to train.")
   }
 
-  if (is.null(lagged_term_list)) {
-    if (temporal_resol == "daily") {
-      lagged_term_list <- c(1, 7)
-    } else if (temporal_resol == "weekly") {
-      lagged_term_list <- c(7, 14)
-    } else {
-      stop("Invalid temporal_resol value. Choose 'weekly' or 'daily'.")
-    }
-  }
-
+  lagged_term_list <- default_lagged_term_list(lagged_term_list, temporal_resol)
   check_lagged_term_list(lagged_term_list, temporal_resol)
   if (is.null(params_list)) {
     params_list <- create_params_list(train_data, lagged_term_list, temporal_resol)
   }
 
-  # Settings a cached model must share with this call before it is reused
-  # (see get_model()); the response, predictors and data are added there.
-  fit_contract <- list(
-    training_end_date = as.character(as.Date(training_end_date)),
-    training_days = as.numeric(training_days),
-    test_lag_group = as.character(test_lag_group),
-    temporal_resol = temporal_resol,
-    target_lag = if ("target_lag" %in% names(train_data)) {
-      sort(unique(as.numeric(train_data$target_lag)))
-    } else NA_real_,
-    # The forecast context the observation weights were anchored to.
-    weight_anchors = if (all(c("ref_7dav_value", "ref_slope_value") %in% names(train_data))) {
-      anchors <- unique(as.data.frame(train_data)[c("lag", "ref_7dav_value", "ref_slope_value")])
-      anchors <- anchors[do.call(order, unname(anchors)), , drop = FALSE]
-      rownames(anchors) <- NULL
-      rlang::hash(anchors)
-    } else NA_character_
-  )
+  fit_contract <- forecast_fit_contract(train_data, training_end_date, training_days,
+                                        test_lag_group, temporal_resol)
 
   if (smoothed_target) {
     response <- "log_value_target_7dav"
@@ -160,16 +133,12 @@ revision_forecast <- function(train_data, test_data, taus,
     response <- "log_value_target"
   }
   offset <- revision_offset_column(revision_offset, smoothed_target)
-  if (!is.null(offset) && !(offset %in% names(train_data) && offset %in% names(test_data))) {
-    stop("revision_offset = TRUE needs the offset column '", offset, "' in train_data and test_data.")
-  }
+  check_offset_columns(offset, train_data, test_data)
 
-  basic_cols <- c("reference_date", "lag", "report_date")
-  extra_cols <- c("value_slope_diff", "value_7dav_diff")
-
-  selected_train_cols <- c(basic_cols, params_list, extra_cols, response, offset)
-  train_data <- train_data[, unique(selected_train_cols)] %>% drop_na()
-
+  train_data <- complete_training_rows(train_data, params_list, response, offset)
+  # Renumber the rows as this function always has (saved models keep the row
+  # labels in their residuals); revision_forecast_multi() keeps its own labels.
+  rownames(train_data) <- NULL
   if (!nrow(train_data)) {
     warning(sprintf(
       "No training rows after preprocessing [geo=%s lag_group=%s]; skipping",
@@ -178,36 +147,18 @@ revision_forecast <- function(train_data, test_data, taus,
     return(tibble::tibble())
   }
 
-  needed <- unique(c(params_list, offset))
-  dropped_test_rows <- incomplete_test_rows(test_data[0, , drop = FALSE], needed)
-  if (make_predictions) {
-    dropped_test_rows <- incomplete_test_rows(test_data, needed)
-    if (nrow(dropped_test_rows)) {
-      message(sprintf(
-        "%d test row(s) not forecast: missing predictor values [geo=%s lag_group=%s]",
-        nrow(dropped_test_rows), geo, test_lag_group))
-    }
-    test_data <- test_data %>%
-      drop_na(!!!syms(unique(c(needed, basic_cols)))) %>%
-      select(dplyr::all_of(unique(c(basic_cols, params_list, response, offset))))
-  }
+  selected_test <- forecast_test_rows(test_data, params_list, response, offset,
+                                      make_predictions, geo, test_lag_group)
+  test_data <- selected_test$test
 
   # Fit (or load) one model per lambda-gamma combination; predict with each
   # only when requested, so a training-only call still saves every model.
   test_data_list <- list()
   for (l in lambda) {
     for (g in gamma) {
-      model_path <- generate_filename(indicator=indicator, signal=signal,
-                                      geo_level=geo_level, signal_suffix=signal_suffix,
-                                      lambda=l, gamma=g, training_end_date=training_end_date,
-                                      training_days=training_days,
-                                      geo=geo, value_type=value_type,
-                                      test_lag_group=test_lag_group, tau="_all",
-                                      model_save_dir=model_save_dir)
-      if (model_backend != "quantgen") {
-        model_path <- sub("\\.rds$", paste0("_backend_", model_backend, ".rds"),
-                          model_path)
-      }
+      model_path <- model_cache_path(model_save_dir, indicator, signal, geo_level,
+                                     signal_suffix, l, g, training_end_date, training_days,
+                                     geo, value_type, test_lag_group, model_backend)
       obj <- get_model(model_path, train_data, params_list, response, taus,
                        l, g, lp_solver, train_models,
                        model_backend = model_backend, time_limit = time_limit,
@@ -226,14 +177,91 @@ revision_forecast <- function(train_data, test_data, taus,
     }
   }
 
-  result <- bind_rows(test_data_list)
+  finish_forecast(test_data_list, taus, response, working_scale, selected_test$dropped)
+}
+
+# Columns a fit and its forecasts read.
+FIT_BASIC_COLS <- c("reference_date", "lag", "report_date")
+FIT_WEIGHT_COLS <- c("value_slope_diff", "value_7dav_diff")
+
+# The training rows of one fit: its model columns, rows with a missing value
+# dropped.
+complete_training_rows <- function(train, params_list, response, offset) {
+  train <- train[, unique(c(FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset)),
+                 drop = FALSE]
+  train[stats::complete.cases(train), , drop = FALSE]
+}
+
+# The test rows of one fit that have every predictor (and the offset), and the
+# rows left out (see incomplete_test_rows()), reported with a message. Without
+# predictions the test rows are returned unchanged and none are left out.
+forecast_test_rows <- function(test, params_list, response, offset, make_predictions,
+                               geo, test_lag_group) {
+  needed <- unique(c(params_list, offset))
+  if (!make_predictions) {
+    return(list(test = test, dropped = incomplete_test_rows(test[0, , drop = FALSE], needed)))
+  }
+  dropped <- incomplete_test_rows(test, needed)
+  if (nrow(dropped)) {
+    message(sprintf(
+      "%d test row(s) not forecast: missing predictor values [geo=%s lag_group=%s]",
+      nrow(dropped), geo, test_lag_group))
+  }
+  complete <- stats::complete.cases(test[, unique(c(needed, FIT_BASIC_COLS)), drop = FALSE])
+  test <- test[complete, unique(c(FIT_BASIC_COLS, params_list, response, offset)), drop = FALSE]
+  rownames(test) <- NULL
+  list(test = test, dropped = dropped)
+}
+
+# File of a cached model, before get_model() adds the contract hash.
+model_cache_path <- function(model_save_dir, indicator, signal, geo_level, signal_suffix,
+                             lambda, gamma, training_end_date, training_days, geo,
+                             value_type, test_lag_group, model_backend) {
+  model_path <- generate_filename(indicator = indicator, signal = signal,
+                                  geo_level = geo_level, signal_suffix = signal_suffix,
+                                  lambda = lambda, gamma = gamma,
+                                  training_end_date = training_end_date,
+                                  training_days = training_days, geo = geo,
+                                  value_type = value_type, test_lag_group = test_lag_group,
+                                  tau = "_all", model_save_dir = model_save_dir)
+  if (model_backend == "quantgen") return(model_path)
+  sub("\\.rds$", paste0("_backend_", model_backend, ".rds"), model_path)
+}
+
+# Stack the forecasts of one fit, add the reporting-scale predictions and WIS,
+# and attach the left-out test rows.
+finish_forecast <- function(results, taus, response, working_scale, dropped) {
+  result <- dplyr::bind_rows(results)
   if (nrow(result)) {
     result <- exponentiate_preds(result, taus, working_scale = working_scale)
     result <- add_reporting_wis(result, taus, response, working_scale)
   }
   result <- tibble::as_tibble(result)
-  attr(result, "dropped_test_rows") <- dropped_test_rows
-  return(result)
+  attr(result, "dropped_test_rows") <- dropped
+  result
+}
+
+# Settings a cached model must share with the forecast call before it is reused
+# (see get_model()); the response, predictors and data are added there.
+# `train_data` holds the training rows after the cutoff filter.
+forecast_fit_contract <- function(train_data, training_end_date, training_days,
+                                  test_lag_group, temporal_resol) {
+  list(
+    training_end_date = as.character(as.Date(training_end_date)),
+    training_days = as.numeric(training_days),
+    test_lag_group = as.character(test_lag_group),
+    temporal_resol = temporal_resol,
+    target_lag = if ("target_lag" %in% names(train_data)) {
+      sort(unique(as.numeric(train_data$target_lag)))
+    } else NA_real_,
+    # The forecast context the observation weights were anchored to.
+    weight_anchors = if (all(c("ref_7dav_value", "ref_slope_value") %in% names(train_data))) {
+      anchors <- unique(as.data.frame(train_data)[c("lag", "ref_7dav_value", "ref_slope_value")])
+      anchors <- anchors[do.call(order, unname(anchors)), , drop = FALSE]
+      rownames(anchors) <- NULL
+      rlang::hash(anchors)
+    } else NA_character_
+  )
 }
 
 #' Test rows that cannot be forecast because a predictor is missing

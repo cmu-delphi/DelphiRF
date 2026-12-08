@@ -94,25 +94,11 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     shared_keep <- !is.na(shared_keep) & shared_keep
   }
 
-  if (is.null(lagged_term_list)) {
-    if (temporal_resol == "daily") {
-      lagged_term_list <- c(1, 7)
-    } else if (temporal_resol == "weekly") {
-      lagged_term_list <- c(7, 14)
-    } else {
-      stop("Invalid temporal_resol value. Choose 'weekly' or 'daily'.")
-    }
-  }
+  lagged_term_list <- default_lagged_term_list(lagged_term_list, temporal_resol)
   check_lagged_term_list(lagged_term_list, temporal_resol)
   response <- if (smoothed_target) "log_value_target_7dav" else "log_value_target"
   offset <- revision_offset_column(revision_offset, smoothed_target)
-  for (frame in list(train_data, test_data)) {
-    if (!is.null(offset) && !(offset %in% names(frame))) {
-      stop("revision_offset = TRUE needs the offset column '", offset, "' in train_data and test_data.")
-    }
-  }
-  basic_cols <- c("reference_date", "lag", "report_date")
-  extra_cols <- c("value_slope_diff", "value_7dav_diff")
+  check_offset_columns(offset, train_data, test_data)
   contract_cols <- c("lag", "target_lag", "ref_7dav_value", "ref_slope_value")
   n_cores <- as.integer(n_cores)
   if (length(n_cores) != 1L || is.na(n_cores) || n_cores < 1L) {
@@ -145,27 +131,13 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     # Only the columns the fit reads (model columns, and those of the fitting
     # contract); values are the same as subsetting every column.
     train <- train_data[rows, intersect(names(train_data), unique(c(
-      basic_cols, params_list, extra_cols, response, offset, contract_cols))), drop = FALSE]
+      FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset, contract_cols))),
+      drop = FALSE]
     rownames(train) <- NULL
-    fit_contract <- list(
-      training_end_date = as.character(as.Date(end_date)),
-      training_days = as.numeric(training_days),
-      test_lag_group = as.character(test_lag_group),
-      temporal_resol = temporal_resol,
-      target_lag = if ("target_lag" %in% names(train)) {
-        sort(unique(as.numeric(train$target_lag)))
-      } else NA_real_,
-      weight_anchors = if (all(c("ref_7dav_value", "ref_slope_value") %in% names(train))) {
-        anchors <- unique(train[c("lag", "ref_7dav_value", "ref_slope_value")])
-        anchors <- anchors[do.call(order, unname(anchors)), , drop = FALSE]
-        rownames(anchors) <- NULL
-        rlang::hash(anchors)
-      } else NA_character_
-    )
+    fit_contract <- forecast_fit_contract(train, end_date, training_days,
+                                          test_lag_group, temporal_resol)
 
-    selected <- unique(c(basic_cols, params_list, extra_cols, response, offset))
-    train <- train[, selected]
-    train <- train[stats::complete.cases(train), , drop = FALSE]
+    train <- complete_training_rows(train, params_list, response, offset)
     if (!nrow(train)) {
       warning(sprintf(
         "No training rows after preprocessing [geo=%s lag_group=%s]; skipping",
@@ -174,38 +146,20 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     }
 
     test <- test_data[as.integer(spec$test_rows), intersect(names(test_data), unique(c(
-      "geo_value", basic_cols, params_list, response, offset))), drop = FALSE]
+      "geo_value", FIT_BASIC_COLS, params_list, response, offset))), drop = FALSE]
     rownames(test) <- NULL
-    needed <- unique(c(params_list, offset))
-    dropped_test_rows <- incomplete_test_rows(test[0, , drop = FALSE], needed)
-    if (spec_predict) {
-      dropped_test_rows <- incomplete_test_rows(test, needed)
-      if (nrow(dropped_test_rows)) {
-        message(sprintf(
-          "%d test row(s) not forecast: missing predictor values [geo=%s lag_group=%s]",
-          nrow(dropped_test_rows), geo, test_lag_group))
-      }
-      complete <- stats::complete.cases(test[, unique(c(needed, basic_cols)), drop = FALSE])
-      test <- test[complete, unique(c(basic_cols, params_list, response, offset)), drop = FALSE]
-      rownames(test) <- NULL
-    }
+    selected_test <- forecast_test_rows(test, params_list, response, offset, spec_predict,
+                                        geo, test_lag_group)
+    test <- selected_test$test
 
     results <- list()
     bundled <- list()
     for (l in lambda) {
       for (g in gamma) {
         if (identical(save_models, "per_fit")) {
-          model_path <- generate_filename(indicator = indicator, signal = signal,
-                                          geo_level = geo_level, signal_suffix = signal_suffix,
-                                          lambda = l, gamma = g,
-                                          training_end_date = end_date,
-                                          training_days = training_days,
-                                          geo = geo, value_type = value_type,
-                                          test_lag_group = test_lag_group, tau = "_all",
-                                          model_save_dir = model_save_dir)
-          if (model_backend != "quantgen") {
-            model_path <- sub("\\.rds$", paste0("_backend_", model_backend, ".rds"), model_path)
-          }
+          model_path <- model_cache_path(model_save_dir, indicator, signal, geo_level,
+                                         signal_suffix, l, g, end_date, training_days,
+                                         geo, value_type, test_lag_group, model_backend)
           obj <- get_model(model_path, train, params_list, response, spec_taus,
                            l, g, lp_solver, train_models,
                            model_backend = model_backend, time_limit = time_limit,
@@ -213,10 +167,11 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
                            extras_penalty = extras$penalty, extras_c = extras$c,
                            extras_clip = extras$clip)
         } else {
-          obj <- fit_model_unsaved(train, params_list, response, spec_taus, l, g,
-                                   lp_solver, model_backend, time_limit, offset = offset,
-                                   extras_penalty = extras$penalty, extras_c = extras$c,
-                                   extras_clip = extras$clip)
+          obj <- fit_model(model_inputs(train, params_list, response, offset, g),
+                           spec_taus, l, g, lp_solver, model_backend,
+                           time_limit = time_limit, offset = offset,
+                           extras_penalty = extras$penalty, extras_c = extras$c,
+                           extras_clip = extras$clip)
           if (identical(save_models, "bundle")) {
             bundled[[length(bundled) + 1L]] <- list(
               geo = geo, test_lag_group = test_lag_group, lambda = l, gamma = g,
@@ -229,14 +184,9 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
         }
       }
     }
-    result <- dplyr::bind_rows(results)
-    if (nrow(result)) {
-      result <- exponentiate_preds(result, spec_taus, working_scale = working_scale)
-      result <- add_reporting_wis(result, spec_taus, response, working_scale)
-    }
-    result <- tibble::as_tibble(result)
-    attr(result, "dropped_test_rows") <- dropped_test_rows
-    list(result = result, bundled = bundled)
+    list(result = finish_forecast(results, spec_taus, response, working_scale,
+                                  selected_test$dropped),
+         bundled = bundled)
   }
 
   run_one <- function(spec) {
@@ -261,36 +211,4 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     if (length(bundle)) save_model_atomically(bundle, file.path(model_save_dir, bundle_name))
   }
   out
-}
-
-# get_model() without the cache: the same fit and attributes, not written to
-# disk (used by revision_forecast_multi() when models are bundled or unsaved).
-fit_model_unsaved <- function(train_data, covariates, response, taus, lambda, gamma,
-                              lp_solver, model_backend, time_limit = NULL, offset = NULL,
-                              extras_penalty = "fixed", extras_c = 1.1, extras_clip = NULL) {
-  x <- as.matrix(train_data[covariates])
-  storage.mode(x) <- "double"
-  y <- offset_response(train_data, response, offset)
-  weights <- observation_weights(train_data, gamma)
-  if (model_backend == "quantreg") {
-    obj <- fit_quantreg_lasso(x, y, taus = taus, lambda = lambda,
-                              case_weights = weights, standardize = TRUE,
-                              extras_penalty = extras_penalty, extras_c = extras_c)
-  } else {
-    if (!requireNamespace("quantgen", quietly = TRUE)) {
-      stop("The optional 'quantgen' package is required only when model_backend='quantgen'. ",
-           "Install quantgen or use the default model_backend='quantreg'.")
-    }
-    quantgen_args <- list(x, y, tau = taus, lambda = lambda, standardize = TRUE,
-                          lp_solver = lp_solver, intercept = TRUE, weights = weights)
-    if (!is.null(time_limit)) quantgen_args$time_limit <- time_limit
-    obj <- do.call(quantgen::quantile_lasso, quantgen_args)
-  }
-  attr(obj, "gamma") <- gamma
-  attr(obj, "lambda") <- lambda
-  attr(obj, "lp_solver") <- lp_solver
-  attr(obj, "model_backend") <- model_backend
-  attr(obj, "offset") <- offset
-  if (!is.null(extras_clip)) attr(obj, "extras_clip") <- extras_clip_bounds(x, extras_clip)
-  obj
 }

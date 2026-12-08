@@ -17,6 +17,7 @@ Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.3
 Suggests:
     testthat (>= 3.0.0),
+    tidyr,
     quantgen
 Remotes:
     ryantibs/quantgen/quantgen
@@ -26,8 +27,7 @@ Imports:
     quantreg,
     rlang (>= 1.0.0),
     stringr,
-    tibble,
-    tidyr
+    tibble
 Depends: 
     R (>= 3.5)
 LazyData: true
