@@ -31,7 +31,7 @@ revision_forecast_multi(
   save_models = c("per_fit", "bundle", "none"),
   bundle_name = "models_bundle.rds",
   n_cores = 1L,
-  revision_offset = FALSE
+  revision_offset = TRUE
 )
 }
 \arguments{

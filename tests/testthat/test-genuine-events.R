@@ -10,7 +10,7 @@ test_that("genuine-event filtering defaults are explicit", {
     tail(argument_names, 5L),
     c("genuine_training", "genuine_testing", "model_backend", "time_limit", "revision_offset")
   )
-  expect_identical(defaults$revision_offset, FALSE)
+  expect_identical(defaults$revision_offset, TRUE)
   expect_identical(defaults$model_backend, quote(c("quantreg", "quantgen")))
 })
 

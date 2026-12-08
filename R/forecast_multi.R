@@ -60,7 +60,7 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
                                     save_models = c("per_fit", "bundle", "none"),
                                     bundle_name = "models_bundle.rds",
                                     n_cores = 1L,
-                                    revision_offset = FALSE) {
+                                    revision_offset = TRUE) {
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
   save_models <- match.arg(save_models)

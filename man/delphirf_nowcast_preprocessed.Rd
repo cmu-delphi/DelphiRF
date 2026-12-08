@@ -33,7 +33,7 @@ delphirf_nowcast_preprocessed(
   genuine_testing = TRUE,
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
-  revision_offset = FALSE
+  revision_offset = TRUE
 )
 }
 \arguments{

@@ -58,9 +58,9 @@ test_that("the offset fit predicts provisional value plus the fitted remaining r
   expect_equal(with_offset$predicted_tau0.5, exp(working) - 1, tolerance = 1e-6)
 })
 
-test_that("revision_offset = FALSE is the default and leaves predictions unchanged", {
+test_that("revision_offset = TRUE is the default", {
   fixture <- offset_fixture()
-  expect_identical(run_offset_fixture(fixture), run_offset_fixture(fixture, revision_offset = FALSE))
+  expect_identical(run_offset_fixture(fixture), run_offset_fixture(fixture, revision_offset = TRUE))
 })
 
 test_that("a test row without the offset value is not forecast", {
@@ -118,7 +118,8 @@ test_that("with the offset, multi-fit matches one revision_forecast() call per s
   multi <- run_offset_multi(fixture, save_models = "none", revision_offset = TRUE)
   expect_identical(multi, single)
   # The offset changes the fit.
-  expect_false(isTRUE(all.equal(multi, run_offset_multi(fixture, save_models = "none"))))
+  expect_false(isTRUE(all.equal(multi, run_offset_multi(
+    fixture, save_models = "none", revision_offset = FALSE))))
 })
 
 test_that("cached offset models reload with their offset and are not mixed with plain fits", {
@@ -140,7 +141,8 @@ test_that("cached offset models reload with their offset and are not mixed with 
   # the offset models are fitted afresh and give the offset forecasts.
   plain_cache <- tempfile("offset-plain-cache-")
   on.exit(unlink(plain_cache, recursive = TRUE), add = TRUE)
-  run_offset_multi(fixture, save_models = "per_fit", model_save_dir = plain_cache)
+  run_offset_multi(fixture, save_models = "per_fit", model_save_dir = plain_cache,
+                   revision_offset = FALSE)
   from_plain_cache <- suppressWarnings(suppressMessages(run_offset_multi(
     fixture, save_models = "per_fit", model_save_dir = plain_cache, train_models = FALSE,
     revision_offset = TRUE)))

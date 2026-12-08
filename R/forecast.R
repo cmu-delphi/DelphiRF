@@ -43,7 +43,7 @@
 #'   level (`log_value_7dav` with `smoothed_target = TRUE`, `log_value_raw`
 #'   otherwise), entered as a fixed offset (coefficient one, not penalized);
 #'   predictions add \eqn{Z_\ell}{Z_l} back, so they stay on the target's
-#'   working scale. `FALSE` (default) fits the target directly.
+#'   working scale (default). `FALSE` fits the target directly.
 #' @template train_models-template
 #' @template make_predictions-template
 #' @template model_save_dir-template
@@ -92,7 +92,7 @@ revision_forecast <- function(train_data, test_data, taus,
                               make_predictions=TRUE,
                               model_backend = c("quantreg", "quantgen"),
                               time_limit = NULL,
-                              revision_offset = FALSE) {
+                              revision_offset = TRUE) {
 
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
@@ -424,7 +424,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
                                  genuine_testing = TRUE,
                                  model_backend = c("quantreg", "quantgen"),
                                  time_limit = NULL,
-                                 revision_offset = FALSE) {
+                                 revision_offset = TRUE) {
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
   working_scale <- check_working_scale(working_scale)
@@ -692,7 +692,7 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
                      genuine_testing=TRUE,
                      model_backend = c("quantreg", "quantgen"),
                      time_limit = NULL,
-                     revision_offset = FALSE) {
+                     revision_offset = TRUE) {
 
   taus <- normalize_taus(taus)
   testing_start_date <- as.Date(testing_start_date)

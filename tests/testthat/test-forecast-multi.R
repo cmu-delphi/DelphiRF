@@ -45,7 +45,9 @@ make_multifit_fixture <- function(taus = 0.5) {
       training_end_date = as.Date("2023-01-31"),
       training_days = 30,
       lambda = 0.1,
-      gamma = 0.2
+      gamma = 0.2,
+      # The fixture has no provisional-value column.
+      revision_offset = FALSE
     )
   )
 }
@@ -116,7 +118,8 @@ test_that("revision_forecast_multi returns an empty tibble when training rows ar
     smoothed_target = FALSE,
     params_list = "predictor",
     working_scale = "log_value",
-    model_save_dir = tempfile("single-empty-")
+    model_save_dir = tempfile("single-empty-"),
+    revision_offset = FALSE
   ))
   actual <- suppressWarnings(revision_forecast_multi(
     train,
@@ -129,7 +132,8 @@ test_that("revision_forecast_multi returns an empty tibble when training rows ar
     taus = 0.5,
     smoothed_target = FALSE,
     working_scale = "log_value",
-    model_save_dir = tempfile("multi-empty-")
+    model_save_dir = tempfile("multi-empty-"),
+    revision_offset = FALSE
   ))
 
   expect_length(actual, 1L)

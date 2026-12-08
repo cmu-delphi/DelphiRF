@@ -30,7 +30,7 @@ revision_forecast(
   make_predictions = TRUE,
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
-  revision_offset = FALSE
+  revision_offset = TRUE
 )
 }
 \arguments{
@@ -146,7 +146,7 @@ remaining revision \eqn{R = Z^* - Z_\ell}{R = Z* - Z_l}, where
 level (\code{log_value_7dav} with \code{smoothed_target = TRUE}, \code{log_value_raw}
 otherwise), entered as a fixed offset (coefficient one, not penalized);
 predictions add \eqn{Z_\ell}{Z_l} back, so they stay on the target's
-working scale. \code{FALSE} (default) fits the target directly.}
+working scale (default). \code{FALSE} fits the target directly.}
 }
 \value{
 A tibble containing forecasts and, when the completed revision value
