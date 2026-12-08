@@ -46,7 +46,8 @@ ARGUMENTS_BEFORE <- list(delphirf_nowcast = c("data", "as_of", "value_col", "ref
 "genuine_training", "genuine_testing", "model_backend", "time_limit"
 ), get_model = c("model_path", "train_data", "covariates", "response",
 "taus", "lambda", "gamma", "lp_solver", "train_models", "model_backend",
-"time_limit", "fit_contract"))
+"time_limit", "fit_contract"), fit_quantreg_lasso = c("x", "y", "taus",
+"lambda", "case_weights", "standardize"))
 
 test_that("earlier arguments keep their positions in every changed function", {
   for (f in names(ARGUMENTS_BEFORE)) {

@@ -60,9 +60,13 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
                                     save_models = c("per_fit", "bundle", "none"),
                                     bundle_name = "models_bundle.rds",
                                     n_cores = 1L,
-                                    revision_offset = TRUE) {
+                                    revision_offset = TRUE,
+                                    extras_penalty = c("fixed", "pivotal"),
+                                    extras_c = 1.1,
+                                    extras_clip = NULL) {
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
+  extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   save_models <- match.arg(save_models)
   working_scale <- check_working_scale(working_scale)
   if (!is.list(specs)) stop("specs must be a list of specs.")
@@ -205,10 +209,14 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
           obj <- get_model(model_path, train, params_list, response, spec_taus,
                            l, g, lp_solver, train_models,
                            model_backend = model_backend, time_limit = time_limit,
-                           fit_contract = fit_contract, offset = offset)
+                           fit_contract = fit_contract, offset = offset,
+                           extras_penalty = extras$penalty, extras_c = extras$c,
+                           extras_clip = extras$clip)
         } else {
           obj <- fit_model_unsaved(train, params_list, response, spec_taus, l, g,
-                                   lp_solver, model_backend, time_limit, offset = offset)
+                                   lp_solver, model_backend, time_limit, offset = offset,
+                                   extras_penalty = extras$penalty, extras_c = extras$c,
+                                   extras_clip = extras$clip)
           if (identical(save_models, "bundle")) {
             bundled[[length(bundled) + 1L]] <- list(
               geo = geo, test_lag_group = test_lag_group, lambda = l, gamma = g,
@@ -258,14 +266,16 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
 # get_model() without the cache: the same fit and attributes, not written to
 # disk (used by revision_forecast_multi() when models are bundled or unsaved).
 fit_model_unsaved <- function(train_data, covariates, response, taus, lambda, gamma,
-                              lp_solver, model_backend, time_limit = NULL, offset = NULL) {
+                              lp_solver, model_backend, time_limit = NULL, offset = NULL,
+                              extras_penalty = "fixed", extras_c = 1.1, extras_clip = NULL) {
   x <- as.matrix(train_data[covariates])
   storage.mode(x) <- "double"
   y <- offset_response(train_data, response, offset)
   weights <- observation_weights(train_data, gamma)
   if (model_backend == "quantreg") {
     obj <- fit_quantreg_lasso(x, y, taus = taus, lambda = lambda,
-                              case_weights = weights, standardize = TRUE)
+                              case_weights = weights, standardize = TRUE,
+                              extras_penalty = extras_penalty, extras_c = extras_c)
   } else {
     if (!requireNamespace("quantgen", quietly = TRUE)) {
       stop("The optional 'quantgen' package is required only when model_backend='quantgen'. ",
@@ -281,5 +291,6 @@ fit_model_unsaved <- function(train_data, covariates, response, taus, lambda, ga
   attr(obj, "lp_solver") <- lp_solver
   attr(obj, "model_backend") <- model_backend
   attr(obj, "offset") <- offset
+  if (!is.null(extras_clip)) attr(obj, "extras_clip") <- extras_clip_bounds(x, extras_clip)
   obj
 }

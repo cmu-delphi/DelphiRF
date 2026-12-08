@@ -58,6 +58,7 @@
 #' @template gamma-template
 #' @template value_type-template
 #' @template working_scale-template
+#' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
 #'
@@ -92,11 +93,15 @@ revision_forecast <- function(train_data, test_data, taus,
                               make_predictions=TRUE,
                               model_backend = c("quantreg", "quantgen"),
                               time_limit = NULL,
-                              revision_offset = TRUE) {
+                              revision_offset = TRUE,
+                              extras_penalty = c("fixed", "pivotal"),
+                              extras_c = 1.1,
+                              extras_clip = NULL) {
 
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
   working_scale <- check_working_scale(working_scale)
+  extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
 
   if (!all(c("report_date", "target_date") %in% names(train_data))) {
     stop("train_data needs report_date and target_date columns, so that only rows ",
@@ -206,7 +211,9 @@ revision_forecast <- function(train_data, test_data, taus,
       obj <- get_model(model_path, train_data, params_list, response, taus,
                        l, g, lp_solver, train_models,
                        model_backend = model_backend, time_limit = time_limit,
-                       fit_contract = fit_contract, offset = offset)
+                       fit_contract = fit_contract, offset = offset,
+                       extras_penalty = extras$penalty, extras_c = extras$c,
+                       extras_clip = extras$clip)
 
       # Every test row may lack a predictor; the models are still fitted
       # and saved, and this group then has no forecasts.
@@ -390,6 +397,7 @@ validate_training_end_date <- function(training_end_date, default,
 #' @template signal_suffix-template
 #' @template value_type-template
 #' @template working_scale-template
+#' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
 #'
@@ -424,9 +432,13 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
                                  genuine_testing = TRUE,
                                  model_backend = c("quantreg", "quantgen"),
                                  time_limit = NULL,
-                                 revision_offset = TRUE) {
+                                 revision_offset = TRUE,
+                                 extras_penalty = c("fixed", "pivotal"),
+                                 extras_c = 1.1,
+                                 extras_clip = NULL) {
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
+  extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   working_scale <- check_working_scale(working_scale)
   validate_genuine_event_options(df, genuine_training, genuine_testing)
   if (is.null(model_save_dir)) {
@@ -547,7 +559,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
             training_days = training_days,
             train_models = TRUE, make_predictions = TRUE,
             model_backend = model_backend, time_limit = time_limit,
-            revision_offset = revision_offset
+            revision_offset = revision_offset,
+            extras_penalty = extras$penalty, extras_c = extras$c,
+            extras_clip = extras$clip
           )
 
           scores <- c(scores, mean(results$wis_working, na.rm=TRUE))
@@ -658,6 +672,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #' @template gamma-template
 #' @template value_type-template
 #' @template working_scale-template
+#' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
 #'
@@ -692,11 +707,15 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
                      genuine_testing=TRUE,
                      model_backend = c("quantreg", "quantgen"),
                      time_limit = NULL,
-                     revision_offset = TRUE) {
+                     revision_offset = TRUE,
+                     extras_penalty = c("fixed", "pivotal"),
+                     extras_c = 1.1,
+                     extras_clip = NULL) {
 
   taus <- normalize_taus(taus)
   testing_start_date <- as.Date(testing_start_date)
   model_backend <- match.arg(model_backend)
+  extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   working_scale <- check_working_scale(working_scale)
   validate_genuine_event_options(df, genuine_training, genuine_testing)
 
@@ -792,7 +811,9 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
       training_days = training_days, train_models = train_models,
       make_predictions = make_predictions,
       model_backend = model_backend, time_limit = time_limit,
-      revision_offset = revision_offset
+      revision_offset = revision_offset,
+      extras_penalty = extras$penalty, extras_c = extras$c,
+      extras_clip = extras$clip
     )
 
     test_data_list <- append(test_data_list, list(results))

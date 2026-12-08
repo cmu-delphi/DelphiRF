@@ -7,8 +7,9 @@ test_that("genuine-event filtering defaults are explicit", {
 
   argument_names <- names(defaults)
   expect_identical(
-    tail(argument_names, 5L),
-    c("genuine_training", "genuine_testing", "model_backend", "time_limit", "revision_offset")
+    tail(argument_names, 8L),
+    c("genuine_training", "genuine_testing", "model_backend", "time_limit", "revision_offset",
+      "extras_penalty", "extras_c", "extras_clip")
   )
   expect_identical(defaults$revision_offset, TRUE)
   expect_identical(defaults$model_backend, quote(c("quantreg", "quantgen")))

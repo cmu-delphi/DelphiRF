@@ -31,7 +31,10 @@ revision_forecast_multi(
   save_models = c("per_fit", "bundle", "none"),
   bundle_name = "models_bundle.rds",
   n_cores = 1L,
-  revision_offset = TRUE
+  revision_offset = TRUE,
+  extras_penalty = c("fixed", "pivotal"),
+  extras_c = 1.1,
+  extras_clip = NULL
 )
 }
 \arguments{
@@ -132,9 +135,6 @@ default, using standardized predictors and weighted lasso fits.
 \item{time_limit}{Optional solver time limit passed to the \code{quantgen}
 backend. It is ignored by the default \code{quantreg} backend.}
 
-\item{revision_offset}{Logical; fit the remaining revision with the
-provisional value as a fixed offset, as in \code{\link[=revision_forecast]{revision_forecast()}}.}
-
 \item{save_models}{\code{"per_fit"} uses the same contract-hashed cache format as
 \code{\link[=revision_forecast]{revision_forecast()}} (one file per fit);
 \code{"bundle"} saves all models of the call in one file under
@@ -148,6 +148,28 @@ that \code{\link[=revision_forecast]{revision_forecast()}} can reload with \code
 fits them in turn; a larger value forks that many workers with
 \code{\link[parallel:mclapply]{parallel::mclapply()}} (not available on Windows). Parallel execution uses
 the same per-spec fitting path as sequential execution.}
+
+\item{revision_offset}{Logical; fit the remaining revision with the
+provisional value as a fixed offset, as in \code{\link[=revision_forecast]{revision_forecast()}}.}
+
+\item{extras_penalty}{Penalty on the "extra" predictors: the revision
+features \verb{log_delta_value_7dav_lag*} and the week-of-month indicators
+\verb{W*_issue}. \code{"fixed"} (default, the previous behaviour) gives them the
+same \code{lambda} as every other predictor. \code{"pivotal"} gives each extra
+column its own penalty per quantile level, set by the noise level of the
+quantile score (Belloni and Chernozhukov 2011, \doi{10.1214/10-AOS827};
+see \code{\link[=fit_quantreg_lasso]{fit_quantreg_lasso()}}), so an extra feature stays in the model only
+when its effect exceeds what noise alone would produce. The other
+predictors keep \code{lambda}. Only for the \code{"quantreg"} backend.}
+
+\item{extras_c}{Positive multiplier of the pivotal penalty (default 1.1);
+used only with \code{extras_penalty = "pivotal"}.}
+
+\item{extras_clip}{\code{NULL} (default, the previous behaviour) leaves forecast
+rows unchanged. Two probabilities, such as \code{c(0.005, 0.995)}, clip each
+\verb{log_delta_value_7dav_lag*} value of the forecast rows to that column's
+quantiles over the model's training rows. The bounds are stored with the
+model, so a cached model clips the same way when it is reused.}
 }
 \value{
 A list with one element per spec: the tibble \code{\link[=revision_forecast]{revision_forecast()}}
