@@ -673,9 +673,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #'   columns form the model design matrix and, when supplied, replace automatic
 #'   predictor selection. When `NULL`, the vector is built by
 #'   [create_params_list()].
-#' @param test_lag_groups A vector of test lag groups to process. When `NULL`,
-#'   [TEST_LAG_GROUPS_DAILY] or [TEST_LAG_GROUPS_WEEKLY] is selected from
-#'   `temporal_resol`.
+#' @param test_lag_groups A vector of test lag groups to process: single lags
+#'   (`"3"`) or ranges (`"15-21"`). `NULL` (default) gives one group per lag,
+#'   for every lag of the test rows below their target lag.
 #' @param lag_pad A numeric padding value, a two-element vector giving
 #'   `c(left_pad, right_pad)`, or a named list of such values by test lag group.
 #'   For a test lag range `[a, b]`, training uses rows with lags from
@@ -751,30 +751,6 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
     forecast_origin = testing_start_date
   )
 
-  # ---- Auto-detect temporal resolution from lag spacing ----
-  if ("lag" %in% names(df)) {
-    lag_vals <- sort(unique(df$lag))
-    
-    if (length(lag_vals) >= 2) {
-      lag_diffs <- unique(diff(lag_vals))
-      
-      # Detect weekly spacing
-      if (length(lag_diffs) == 1 && lag_diffs == 7) {
-        if (temporal_resol != "weekly") message("Auto-detected weekly temporal resolution from lag spacing.")
-        temporal_resol <- "weekly"
-      }
-    }
-  }
-
-  if (is.null(test_lag_groups)) {
-    if (temporal_resol == "daily") {
-      test_lag_groups = TEST_LAG_GROUPS_DAILY
-    }
-    else if (temporal_resol == "weekly") {
-      test_lag_groups = TEST_LAG_GROUPS_WEEKLY
-    }
-  }
-
   geo_train_data <- df %>%
     dplyr::filter(.data$report_date <= testing_start_date) %>%
     dplyr::filter(.data$report_date <= effective_training_end_date) %>%
@@ -797,18 +773,23 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
       dplyr::filter(!is.na(.data$genuine_event) & .data$genuine_event)
   }
 
+  # Default: one group per lag, for every lag forecast before the target lag.
+  if (is.null(test_lag_groups)) {
+    test_lags <- geo_test_data$lag
+    if ("target_lag" %in% names(geo_test_data)) {
+      test_lags <- test_lags[test_lags < geo_test_data$target_lag]
+    }
+    test_lag_groups <- as.character(sort(unique(test_lags)))
+  }
+
   test_data_list <- list()
   dropped_list <- list()
 
   # Split the test lag group if it's a range (e.g., "15-21")
   for (test_lag_group in test_lag_groups) {
 
-    info <- strsplit(as.character(test_lag_group), "-")[[1]]
-    if (length(info) == 1) {
-      test_lag <- as.integer(info[1])
-    } else {
-      test_lag <- c(as.integer(info[1]), as.integer(info[2]))
-    }
+    # "3" is one lag; "15-21" is a range.
+    test_lag <- as.integer(strsplit(as.character(test_lag_group), "-")[[1]])
 
     # Retrieve hyperparameters for the given test lag group
     l_p <- handle_hyperparam(lag_pad, test_lag_group)

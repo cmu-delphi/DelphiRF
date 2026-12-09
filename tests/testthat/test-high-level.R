@@ -67,7 +67,7 @@ test_that("delphirf_nowcast requires a valid lag column", {
   expect_error(delphirf_nowcast(raw), "whole numbers")
 })
 
-test_that("delphirf_nowcast infers fraction working scale and weekly resolution", {
+test_that("delphirf_nowcast infers the fraction working scale and passes the chosen resolution", {
   raw <- data.frame(
     reference_date = as.Date("2024-01-06") + 7 * 0:2,
     lag = rep(7L, 3L), numerator = 1:3, denominator = 4:6
@@ -92,7 +92,8 @@ test_that("delphirf_nowcast infers fraction working scale and weekly resolution"
   )
   delphirf_nowcast(
     raw, value_col = c("numerator", "denominator"), value_type = "fraction",
-    as_of = as.Date("2024-01-27"), model_save_dir = tempfile("models-"))
+    temporal_resol = "weekly", as_of = as.Date("2024-01-27"),
+    model_save_dir = tempfile("models-"))
   expect_identical(seen$preprocess_resolution, "weekly")
   expect_identical(seen$engine_resolution, "weekly")
   expect_identical(seen$working_scale, "log_ratio")
@@ -141,4 +142,13 @@ test_that("high-level wrappers reject invalid dates and reserved dots", {
   expect_error(delphirf_nowcast(raw, working_scale = "log_value"),
                "wrapper-controlled")
   expect_error(delphirf_backtest(raw, as.Date(character())), "at least one")
+})
+
+test_that("the wrappers take daily or weekly only, daily by default", {
+  for (f in c("delphirf_nowcast", "delphirf_backtest")) {
+    expect_identical(formals(getFromNamespace(f, "DelphiRF"))$temporal_resol,
+                     quote(c("daily", "weekly")), label = f)
+  }
+  raw <- data.frame(reference_date = as.Date("2024-01-06") + 0:2, lag = 1L, value = 1:3)
+  expect_error(delphirf_nowcast(raw, temporal_resol = "auto"), "should be one of")
 })

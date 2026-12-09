@@ -24,29 +24,16 @@ normalize_taus <- function(taus) {
 #'
 #' @export
 data_filteration <- function(test_lag, data, lag_pad) {
-  if (length(lag_pad) == 1) {
-    lag_pad_l <- lag_pad
-    lag_pad_r <- lag_pad
-  } else {
-    lag_pad_l <- lag_pad[1]
-    lag_pad_r <- lag_pad[2]
-    if (length(lag_pad) > 2) {
-      warning("lag_pad has more than two elements. Only the first two will be used.")
-    }
+  if (length(lag_pad) > 2) {
+    warning("lag_pad has more than two elements. Only the first two will be used.")
   }
-  if (length(test_lag) == 1) {
-    test_lag_l <- test_lag
-    test_lag_r <- test_lag
-  } else {
-    test_lag_l <- test_lag[1]
-    test_lag_r <- test_lag[2]
-    if (length(test_lag) > 2) {
-      warning("test_lag has more than two elements. Only the first two will be used.")
-    }
+  if (length(test_lag) > 2) {
+    warning("test_lag has more than two elements. Only the first two will be used.")
   }
-  filtered_data <- data %>%
-    filter(.data$lag >= test_lag_l - lag_pad_l & .data$lag <= test_lag_r + lag_pad_r)
-  return (filtered_data)
+  # One value applies to both ends; two give c(left, right).
+  pad <- rep_len(lag_pad, 2L)
+  lags <- rep_len(test_lag, 2L)
+  data %>% filter(.data$lag >= lags[1] - pad[1] & .data$lag <= lags[2] + pad[2])
 }
 
 #' Rearrange quantile predictions to prevent crossing
@@ -902,5 +889,5 @@ create_params_list <- function(train_data, lagged_term_list, temporal_resol) {
     paste0(modeled_weekdays, "_issue")
   )
 
-  if (temporal_resol == "daily") c(params_list, weekday_params) else params_list
+  if (resolution_spec(temporal_resol)$weekday_indicators) c(params_list, weekday_params) else params_list
 }

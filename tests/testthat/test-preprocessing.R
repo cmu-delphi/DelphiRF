@@ -203,3 +203,13 @@ test_that("data_preprocessing output is unchanged by trimming the grid at ref_la
   expect_lt(nrow(original_fill(raw, "value", "ref", "lag", max_lag = 110)),
             calls$untrimmed_rows / 2)
 })
+
+test_that("weekly mode warns when reports within an epiweek are ignored", {
+  weekly <- make_archive(weekly = TRUE, n_reference = 20, max_lag = 6)
+  expect_silent(prepare(weekly, ref_lag = 28, weekly = TRUE))
+  # Weekly reference dates revised on several days of the week (as NHSN).
+  daily_revisions <- expand.grid(ref = as.Date("2023-01-07") + 7 * 0:19, lag = 0:30)
+  daily_revisions$value <- 100 + daily_revisions$lag
+  expect_warning(prepare(daily_revisions, ref_lag = 28, weekly = TRUE),
+                 "only the last report in each epiweek is kept")
+})

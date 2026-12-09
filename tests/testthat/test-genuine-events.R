@@ -174,3 +174,30 @@ test_that("cross-validation applies genuine-event switches before fitting", {
   expect_true(any(vapply(seen$training, function(x) any(!x), logical(1))))
   expect_true(all(vapply(seen$testing, all, logical(1))))
 })
+
+test_that("preprocessed nowcasting fits one lag group per lag below the target lag", {
+  dates <- as.Date("2024-01-01") + 0:59
+  df <- expand.grid(reference_date = dates, lag = c(0, 7, 14, 21))
+  df$report_date <- df$reference_date + df$lag
+  df$target_date <- df$reference_date + 14
+  df$target_lag <- 14
+  df$genuine_event <- TRUE
+  df$log_value_7dav <- log1p(seq_len(nrow(df)))
+  df$log_value_7dav_lag7 <- df$log_value_7dav
+  seen <- new.env(parent = emptyenv())
+  seen$groups <- character()
+  local_mocked_bindings(
+    revision_forecast = function(train_data, test_data, test_lag_group, temporal_resol, ...) {
+      seen$groups <- c(seen$groups, test_lag_group)
+      seen$resolution <- temporal_resol
+      test_data
+    },
+    .package = "DelphiRF"
+  )
+  # Weekly-spaced lags with an explicit "daily": the choice is kept.
+  delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-02-20"),
+                                working_scale = "log_value", temporal_resol = "daily",
+                                training_days = 60, lag_pad = 0)
+  expect_identical(seen$groups, c("0", "7"))
+  expect_identical(seen$resolution, "daily")
+})

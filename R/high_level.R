@@ -7,12 +7,6 @@ as_delphirf_date <- function(x, argument) {
   out
 }
 
-infer_temporal_resolution <- function(reference_date) {
-  dates <- sort(unique(reference_date))
-  gaps <- unique(as.numeric(diff(dates)))
-  if (length(gaps) && all(gaps %% 7 == 0)) "weekly" else "daily"
-}
-
 validate_nowcast_dots <- function(dots) {
   reserved <- intersect(
     names(dots),
@@ -53,10 +47,6 @@ validate_archive <- function(data, value_col, refd_col, lag_col) {
   }
   data[[lag_col]] <- lag
   list(data = data, reference_date = reference_date, report_date = reference_date + lag)
-}
-
-resolve_temporal_resolution <- function(temporal_resol, reference_date) {
-  if (temporal_resol == "auto") infer_temporal_resolution(reference_date) else temporal_resol
 }
 
 # Forecasts issued at each origin, for every location of `data`: each location
@@ -114,8 +104,10 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
         model_backend = model_backend, time_limit = time_limit), dots)
       result <- do.call(delphirf_nowcast_preprocessed, call_args)
       geo_dropped <- attr(result, "dropped_test_rows")
-      result <- result[result$report_date == origin, , drop = FALSE]
-      if (nrow(result)) results[[length(results) + 1L]] <- label(result, origin, rows)
+      if (nrow(result)) {
+        result <- result[result$report_date == origin, , drop = FALSE]
+        if (nrow(result)) results[[length(results) + 1L]] <- label(result, origin, rows)
+      }
       if (!is.null(geo_dropped) && nrow(geo_dropped)) {
         geo_dropped <- geo_dropped[geo_dropped$report_date == origin, , drop = FALSE]
         if (nrow(geo_dropped)) dropped[[length(dropped) + 1L]] <- label(geo_dropped, origin, rows)
@@ -147,9 +139,14 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
 #' @param suffixes Suffixes passed to [data_preprocessing()].
 #' @param lagged_term_list Optional positive feature lags, in days.
 #' @param value_type Either `"count"` or `"fraction"`.
-#' @param temporal_resol `"daily"`, `"weekly"`, or `"auto"`. Automatic
-#'   detection chooses weekly only when all distinct reference-date gaps are
-#'   multiples of seven days.
+#' @param temporal_resol `"daily"` (default) or `"weekly"`, chosen by the
+#'   user; DelphiRF does not detect it. `"daily"` keeps every report date: use
+#'   it for daily data and for weekly reference dates revised on any day (with
+#'   `smoothed = TRUE` and `real_reference_dates_only = TRUE` for weekly
+#'   values). `"weekly"` treats the data as strictly weekly: reference and
+#'   report dates are moved to the end of their epiweek (Saturday), only the
+#'   last report within each epiweek is kept, the value counts as already
+#'   smoothed, lag terms are whole weeks, and no weekday indicators are used.
 #' @param smoothed Whether the supplied value is already smoothed.
 #' @param smoothed_target Whether to model the prepared seven-day-average
 #'   target. By default this follows `smoothed`.
@@ -180,7 +177,7 @@ delphirf_nowcast <- function(
     lag_col = "lag", ref_lag = REF_LAG,
     geo_col = "geo_value", suffixes = "", lagged_term_list = NULL,
     value_type = c("count", "fraction"),
-    temporal_resol = c("auto", "daily", "weekly"), smoothed = FALSE,
+    temporal_resol = c("daily", "weekly"), smoothed = FALSE,
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
@@ -202,7 +199,7 @@ delphirf_nowcast <- function(
 
   nowcast_at_origins(
     data, origins = as_of, target_as_of = as_of,
-    resolution = resolve_temporal_resolution(temporal_resol, archive$reference_date[known]),
+    resolution = temporal_resol,
     value_col = value_col, refd_col = refd_col, lag_col = lag_col, ref_lag = ref_lag,
     geo_col = geo_col, suffixes = suffixes, lagged_term_list = lagged_term_list,
     value_type = value_type, smoothed = smoothed, smoothed_target = smoothed_target,
@@ -235,7 +232,7 @@ delphirf_backtest <- function(
     lag_col = "lag", ref_lag = REF_LAG,
     geo_col = "geo_value", suffixes = "", lagged_term_list = NULL,
     value_type = c("count", "fraction"),
-    temporal_resol = c("auto", "daily", "weekly"), smoothed = FALSE,
+    temporal_resol = c("daily", "weekly"), smoothed = FALSE,
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
@@ -260,7 +257,7 @@ delphirf_backtest <- function(
   # known by then, and later releases supply the retrospective targets.
   nowcast_at_origins(
     archive$data, origins = test_dates, target_as_of = archive_end,
-    resolution = resolve_temporal_resolution(temporal_resol, archive$reference_date),
+    resolution = temporal_resol,
     value_col = value_col, refd_col = refd_col, lag_col = lag_col, ref_lag = ref_lag,
     geo_col = geo_col, suffixes = suffixes, lagged_term_list = lagged_term_list,
     value_type = value_type, smoothed = smoothed, smoothed_target = smoothed_target,

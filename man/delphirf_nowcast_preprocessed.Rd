@@ -49,9 +49,9 @@ origin.}
 \item{taus}{A numeric vector of quantiles for probabilistic forecasting.
 Duplicate levels are removed while preserving first-occurrence order.}
 
-\item{test_lag_groups}{A vector of test lag groups to process. When \code{NULL},
-\link{TEST_LAG_GROUPS_DAILY} or \link{TEST_LAG_GROUPS_WEEKLY} is selected from
-\code{temporal_resol}.}
+\item{test_lag_groups}{A vector of test lag groups to process: single lags
+(\code{"3"}) or ranges (\code{"15-21"}). \code{NULL} (default) gives one group per lag,
+for every lag of the test rows below their target lag.}
 
 \item{smoothed_target}{Logical; use the seven-day-average target response
 when \code{TRUE}, or the unsmoothed target response when \code{FALSE}.}

@@ -115,10 +115,10 @@ lag.
 indicators, Monday to Sunday.
 \item \code{WEEK_ISSUES}: week-of-month indicators for the report date. Weeks 4 and
 later are the baseline category (see \code{\link[=add_weekofmonth]{add_weekofmonth()}}).
-\item \code{TEST_LAG_GROUPS_DAILY}: default test lag groups for daily data. The
-groups cover lags 0 to 59, so they suit target lags of 60 days.
-\item \code{TEST_LAG_GROUPS_WEEKLY}: default test lag groups for weekly data,
-lags 0 to 70 in steps of 7 days.
+\item \code{TEST_LAG_GROUPS_DAILY}: deprecated, to be removed (the default lag
+groups are now one per lag); the former daily groups, lags 0 to 59.
+\item \code{TEST_LAG_GROUPS_WEEKLY}: deprecated, to be removed; the former weekly
+groups, lags 0 to 70 in steps of 7 days.
 }
 }
 \details{
