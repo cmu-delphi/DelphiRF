@@ -17,10 +17,12 @@
 #'   `quantgen` backend.
 #' - `YITL`: column holding the log-transformed provisional value,
 #'   `log_value_raw`.
-#' - `SLOPE`: column holding the log 7-day slope, `log_7dav_slope`.
+#' - `SLOPE`: deprecated, to be removed (DelphiRF never uses it); the column
+#'   name `log_7dav_slope`.
 #' - `Y7DAV`: column holding the log-transformed 7-day average,
 #'   `log_value_7dav`; always a model predictor.
-#' - `RESPONSE`: column holding the unsmoothed log target, `log_value_target`.
+#' - `RESPONSE`: deprecated, to be removed (DelphiRF never uses it); the
+#'   column name `log_value_target` of the unsmoothed log target.
 #' - `LOG_LAG`: column holding the inverse-lag predictor `inv_log_lag`, equal
 #'   to `1 / (lag + 1)`. It is added when the training data span more than one
 #'   lag.
@@ -99,3 +101,4 @@ TEST_LAG_GROUPS_DAILY <- c(as.character(0:14), c("15-21", "22-35", "36-49", "50-
 #' @rdname constants
 #' @export
 TEST_LAG_GROUPS_WEEKLY <- c(as.character(seq(0, 70, 7)))
+

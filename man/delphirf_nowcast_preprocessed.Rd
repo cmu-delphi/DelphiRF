@@ -181,7 +181,7 @@ model, so a cached model clips the same way when it is reused.}
 A tibble containing the available forecasts across requested lag
 groups. Its \code{"dropped_test_rows"} attribute lists the test rows left out
 because a predictor is missing (see \code{\link[=incomplete_test_rows]{incomplete_test_rows()}}), with a
-\code{test_lag_group} column.
+\code{test_lag_group} column; it is a 0x0 data frame when no row was left out.
 }
 \description{
 This lower-level entry point fits and applies DelphiRF models to the reporting

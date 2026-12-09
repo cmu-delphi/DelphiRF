@@ -818,21 +818,19 @@ coef.delphirf_quantreg_lasso <- function(object, ...) {
 #' @template gamma-template
 #' @template value_type-template
 #' @template test_lag_group-template
-#' @param tau Decimal quantile to be predicted. Values must be between 0 and 1.
-#' @param model_mode Boolean, indicates whether the file name is for a model.
 #' @template training_end_date-template
 #' @template training_days-template
 #' @template model_save_dir-template
 #'
-#' @return Path to file containing model object.
+#' @return Path to the `.rds` file of a model fitted at every quantile level
+#'   (the name records `tau_all`).
 #'
 #' @importFrom stringr str_interp
 #'
 generate_filename <- function(indicator, signal,
                               geo_level, signal_suffix, lambda, gamma,
                               training_end_date, training_days=365, geo="",
-                              value_type = "", test_lag_group="", tau="",
-                              model_mode = TRUE,
+                              value_type = "", test_lag_group="",
                               model_save_dir=default_model_save_dir()) {
   if (lambda != "") {
     lambda <- str_interp("lambda${lambda}")
@@ -846,14 +844,8 @@ generate_filename <- function(indicator, signal,
   if (is.numeric(training_days)) {
     training_days <- str_interp("tw${as.character(training_days)}")
   }
-  if (tau != "") {
-    tau <- str_interp("tau${tau}")
-  }
-  if (model_mode) {
-    file_type <- ".rds"
-  } else {
-    file_type <- ".csv.gz"
-  }
+  # One model holds every quantile level.
+  tau <- "tau_all"
   training_end_date <- tryCatch(
     format(as.Date(training_end_date), "%Y%m%d"),
     error = function(e) {
@@ -870,7 +862,7 @@ generate_filename <- function(indicator, signal,
   filename <- paste0(
     # Drop any empty strings.
     paste(filename_components[filename_components != ""], collapse="_"),
-    file_type
+    ".rds"
   )
   return(file.path(model_save_dir, foldername, filename))
 }

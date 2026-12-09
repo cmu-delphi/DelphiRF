@@ -84,9 +84,7 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
   # Row-wise training cutoff, evaluated once. With an empty training_end_date
   # revision_forecast() defaults to each spec's latest report date, so the
   # cutoff is then resolved per spec below.
-  shared_cutoff <- !(length(training_end_date) == 0L ||
-                       (length(training_end_date) == 1L &&
-                          identical(as.character(training_end_date), "")))
+  shared_cutoff <- !is_empty_date(training_end_date)
   if (shared_cutoff) {
     shared_end <- validate_training_end_date(training_end_date, default = NA)
     shared_keep <- train_data$report_date <= as.Date(shared_end) &

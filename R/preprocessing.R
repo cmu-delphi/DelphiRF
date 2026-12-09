@@ -4,11 +4,20 @@
 # these helpers.
 
 
+# Stop unless temporal_resol is "daily" or "weekly".
+check_temporal_resol <- function(temporal_resol) {
+  if (length(temporal_resol) != 1L || !temporal_resol %in% c("daily", "weekly")) {
+    stop("Invalid temporal_resol. Choose either 'daily' or 'weekly'.")
+  }
+}
+
+# The Saturday ending the epiweek (Sunday to Saturday) that contains each date.
+epiweek_end <- function(x) x + ((6L - as.POSIXlt(x)$wday) %% 7L)
+
 normalize_weekly_observations <- function(df, refd_col, lag_col) {
   if (nrow(df) == 0) return(df)
   original_reference_date <- as.Date(df[[refd_col]])
   original_report_date <- original_reference_date + df[[lag_col]]
-  epiweek_end <- function(x) x + ((6L - as.POSIXlt(x)$wday) %% 7L)
   df[[refd_col]] <- epiweek_end(original_reference_date)
   df$report_date <- epiweek_end(original_report_date)
   df[[lag_col]] <- as.numeric(df$report_date - df[[refd_col]])
@@ -81,6 +90,7 @@ fill_missing_updates <- function(df, value_col, refd_col, lag_col, temporal_reso
   if (nrow(df) == 0) {
     return(data.frame())
   }
+  check_temporal_resol(temporal_resol)
   df$report_date <- df[[refd_col]] + df[[lag_col]]
   stop_on_conflicting_releases(df, value_col, refd_col)
 
@@ -93,13 +103,10 @@ fill_missing_updates <- function(df, value_col, refd_col, lag_col, temporal_reso
     all_reference_dates <- seq(min(df[[refd_col]]), max(df[[refd_col]]), by = "day")
     all_report_dates <- seq(min(df[["report_date"]]), max(df[["report_date"]]), by = "day")
     gap <- 1
-  } else if (temporal_resol == "weekly"){
+  } else {
     all_reference_dates <- seq(min(df[[refd_col]]), max(df[[refd_col]]), by = "7 days")
     all_report_dates <- seq(min(df[["report_date"]]), max(df[["report_date"]]), by = "7 days")
-
     gap <- 7
-  } else {
-    stop("Invalid temporal_resol. Choose either 'daily' or 'weekly'.")
   }
 
   if (!is.null(max_report_override)) {

@@ -106,9 +106,7 @@ trailing_mean_7 <- function(x) {
 # Lag terms are reference-date gaps in days: positive whole numbers, and
 # whole weeks for weekly data, where reference dates are 7 days apart.
 check_lagged_term_list <- function(lagged_term_list, temporal_resol) {
-  if (!temporal_resol %in% c("weekly", "daily")) {
-    stop("Invalid temporal_resol value. Choose 'weekly' or 'daily'.")
-  }
+  check_temporal_resol(temporal_resol)
   if (!is.numeric(lagged_term_list) || !length(lagged_term_list) ||
       any(!is.finite(lagged_term_list)) || any(lagged_term_list <= 0) ||
       any(lagged_term_list != round(lagged_term_list))) {
@@ -126,9 +124,27 @@ check_lagged_term_list <- function(lagged_term_list, temporal_resol) {
 # 7 and 14 for weekly data.
 default_lagged_term_list <- function(lagged_term_list, temporal_resol) {
   if (!is.null(lagged_term_list)) return(lagged_term_list)
-  if (identical(temporal_resol, "daily")) return(c(1, 7))
-  if (identical(temporal_resol, "weekly")) return(c(7, 14))
-  stop("Invalid temporal_resol value. Choose 'weekly' or 'daily'.")
+  check_temporal_resol(temporal_resol)
+  if (temporal_resol == "daily") c(1, 7) else c(7, 14)
+}
+
+# The usable reports of a raw archive: rows with every value column, with
+# their report dates, normalized to epiweeks for weekly data. Validity filters
+# are left to the caller.
+usable_raw_reports <- function(df, value_col, refd_col, lag_col, temporal_resol) {
+  if (nrow(df) == 0L) return(data.frame())
+  raw <- df[, unique(c(refd_col, lag_col, value_col)), drop = FALSE]
+  # A missing value represents no observed update. For a ratio, both the
+  # numerator and denominator are required for the report to be usable.
+  raw <- raw[stats::complete.cases(raw[, value_col, drop = FALSE]), , drop = FALSE]
+  if (nrow(raw) == 0L) return(raw)
+  check_temporal_resol(temporal_resol)
+  raw[[refd_col]] <- as.Date(raw[[refd_col]])
+  raw$report_date <- raw[[refd_col]] + raw[[lag_col]]
+  if (temporal_resol == "weekly") {
+    raw <- normalize_weekly_observations(raw, refd_col, lag_col)
+  }
+  raw
 }
 
 #' Add Lagged Terms Based on Temporal Resolution
@@ -290,22 +306,9 @@ create_target_lookup <- function(df, value_col, refd_col, lag_col, ref_lag,
                target_lag = numeric(), target_source_lag = numeric(),
                target_value_source = character())
   }
-  if (nrow(df) == 0) {
-    return(empty_target_lookup())
-  }
-  raw <- df[, unique(c(refd_col, lag_col, value_col)), drop = FALSE]
-  # A missing value represents no observed update. For a ratio, both the
-  # numerator and denominator are required for the report to be usable.
-  raw <- raw[stats::complete.cases(raw[, value_col, drop = FALSE]), , drop = FALSE]
+  raw <- usable_raw_reports(df, value_col, refd_col, lag_col, temporal_resol)
   if (nrow(raw) == 0L) {
     return(empty_target_lookup())
-  }
-  raw[[refd_col]] <- as.Date(raw[[refd_col]])
-  raw$report_date <- raw[[refd_col]] + raw[[lag_col]]
-  if (temporal_resol == "weekly") {
-    raw <- normalize_weekly_observations(raw, refd_col, lag_col)
-  } else if (temporal_resol != "daily") {
-    stop("Invalid temporal_resol. Choose either 'daily' or 'weekly'.")
   }
   valid <- !is.na(raw[[refd_col]]) & !is.na(raw[[lag_col]]) &
     is.finite(raw[[lag_col]]) & raw[[lag_col]] >= 0 &
@@ -375,35 +378,14 @@ attach_target_lookup <- function(df, target_lookup) {
 # are retained, while raw-but-missing and grid-created rows are not.
 create_genuine_event_lookup <- function(df, value_col, refd_col, lag_col,
                                         temporal_resol = "daily") {
-  if (nrow(df) == 0L) {
-    return(data.frame(
-      reference_date = as.Date(character()),
-      report_date = as.Date(character()),
-      genuine_event = logical()
-    ))
-  }
-
-  raw <- df[, unique(c(refd_col, lag_col, value_col)), drop = FALSE]
   # Raw rows without every value needed for the working scale are missing
   # updates, not genuine observations. Unchanged non-missing reports remain.
-  raw <- raw[stats::complete.cases(raw[, value_col, drop = FALSE]), , drop = FALSE]
-  if (nrow(raw) == 0L) {
-    return(data.frame(
-      reference_date = as.Date(character()),
-      report_date = as.Date(character()),
-      genuine_event = logical()
-    ))
+  raw <- usable_raw_reports(df, value_col, refd_col, lag_col, temporal_resol)
+  if (nrow(raw)) {
+    raw <- raw[!is.na(raw[[refd_col]]) & !is.na(raw$report_date) &
+                 !is.na(raw[[lag_col]]) & raw[[lag_col]] >= 0, , drop = FALSE]
+    raw <- raw[order(raw[[refd_col]], raw$report_date), , drop = FALSE]
   }
-  raw[[refd_col]] <- as.Date(raw[[refd_col]])
-  raw$report_date <- raw[[refd_col]] + raw[[lag_col]]
-  if (temporal_resol == "weekly") {
-    raw <- normalize_weekly_observations(raw, refd_col, lag_col)
-  } else if (temporal_resol != "daily") {
-    stop("Invalid temporal_resol. Choose either 'daily' or 'weekly'.")
-  }
-  raw <- raw[!is.na(raw[[refd_col]]) & !is.na(raw$report_date) &
-               !is.na(raw[[lag_col]]) & raw[[lag_col]] >= 0, , drop = FALSE]
-  raw <- raw[order(raw[[refd_col]], raw$report_date), , drop = FALSE]
   if (nrow(raw) == 0L) {
     return(data.frame(
       reference_date = as.Date(character()),
@@ -603,8 +585,7 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
   # input so fill_missing_updates() can carry the preceding value forward.
   raw_reference_dates <- as.Date(df[[refd_col]])
   if (temporal_resol == "weekly") {
-    raw_reference_dates <- raw_reference_dates +
-      ((6L - as.POSIXlt(raw_reference_dates)$wday) %% 7L)
+    raw_reference_dates <- epiweek_end(raw_reference_dates)
   }
   usable_rows <- stats::complete.cases(df[, value_col, drop = FALSE])
   eligible_reference_dates <- unique(raw_reference_dates[

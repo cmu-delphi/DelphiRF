@@ -76,3 +76,4 @@ test_that("a hyperparameter list without the group or an 'others' entry is an er
   expect_error(handle_hyperparam(list("1" = 0.1), "5"),
                "No value for test lag group 5 and no 'others' entry")
 })
+

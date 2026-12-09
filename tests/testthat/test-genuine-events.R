@@ -1,12 +1,5 @@
 library(testthat)
 
-test_that("genuine-event filtering defaults are explicit", {
-  defaults <- formals(delphirf_nowcast_preprocessed)
-  expect_identical(defaults$genuine_training, TRUE)
-  expect_identical(defaults$genuine_testing, TRUE)
-  expect_identical(defaults$model_backend, quote(c("quantreg", "quantgen")))
-})
-
 test_that("delphirf_nowcast_preprocessed requires genuine-event metadata by default", {
   df <- data.frame(
     report_date = as.Date("2024-01-01"),

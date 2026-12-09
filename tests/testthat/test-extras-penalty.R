@@ -110,12 +110,12 @@ extras_fixture <- function(n = 60L, seed = 2L) {
                          geo = "g", test_lag_group = "1")))
 }
 
-run_extras <- function(fixture, ...) {
+run_extras <- function(fixture, save_models = "none", ...) {
   revision_forecast_multi(
     train_data = fixture$train, test_data = fixture$test, specs = fixture$specs,
     taus = c(0.1, 0.5, 0.9), working_scale = "log_value",
     training_end_date = as.Date("2023-03-31"), training_days = 90,
-    save_models = "none", ...)[[1L]]
+    save_models = save_models, ...)[[1L]]
 }
 
 test_that("clipping changes only forecast rows outside the training range", {
@@ -132,18 +132,6 @@ test_that("clipping changes only forecast rows outside the training range", {
   expect_false(isTRUE(all.equal(as.matrix(clipped[3, cols]), as.matrix(plain[3, cols]))))
   # The returned test columns keep their original values.
   expect_equal(clipped$log_delta_value_7dav_lag7, fx$test$log_delta_value_7dav_lag7)
-})
-
-test_that("revision_forecast_multi matches revision_forecast with the extras options", {
-  fx <- extras_fixture()
-  opts <- list(extras_penalty = "pivotal", extras_c = 1.1, extras_clip = c(0.005, 0.995))
-  multi <- do.call(run_extras, c(list(fx), opts))
-  single <- do.call(revision_forecast, c(list(
-    train_data = fx$train, test_data = fx$test, taus = c(0.1, 0.5, 0.9),
-    params_list = fx$params, working_scale = "log_value", geo = "g", test_lag_group = "1",
-    training_end_date = as.Date("2023-03-31"), training_days = 90,
-    model_save_dir = tempfile("extras-single-")), opts))
-  expect_identical(multi, single)
 })
 
 test_that("cached models keep their names at the defaults and reload their clip bounds", {
@@ -183,20 +171,15 @@ test_that("a rank-deficient extra column is dropped and the others are penalized
   expect_equal(unname(fit$coefficients["log_delta_value_7dav_lag14", 1]), 0)
 })
 
-test_that("bundled models keep their clip bounds and forecast as unsaved fits", {
+test_that("bundled models keep their clip bounds", {
+  # That bundled, per-fit and unsaved fits forecast alike is tested in
+  # test-forecast-multi.R over MULTIFIT_SETTINGS.
   fx <- extras_fixture()
   dir <- tempfile("extras-bundle-")
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
-  opts <- list(extras_penalty = "pivotal", extras_clip = c(0.005, 0.995))
-  unsaved <- do.call(run_extras, c(list(fx), opts))
-  bundled <- revision_forecast_multi(
-    train_data = fx$train, test_data = fx$test, specs = fx$specs,
-    taus = c(0.1, 0.5, 0.9), working_scale = "log_value",
-    training_end_date = as.Date("2023-03-31"), training_days = 90,
-    save_models = "bundle", model_save_dir = dir,
-    extras_penalty = "pivotal", extras_clip = c(0.005, 0.995))[[1L]]
-  expect_identical(bundled, unsaved)
+  run_extras(fx, save_models = "bundle", model_save_dir = dir,
+             extras_penalty = "pivotal", extras_clip = c(0.005, 0.995))
   bundle <- readRDS(file.path(dir, "models_bundle.rds"))
   expect_identical(names(attr(bundle[[1]]$model, "extras_clip")$bounds),
                    "log_delta_value_7dav_lag7")

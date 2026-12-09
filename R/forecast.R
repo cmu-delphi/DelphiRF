@@ -223,7 +223,7 @@ model_cache_path <- function(model_save_dir, indicator, signal, geo_level, signa
                                   training_end_date = training_end_date,
                                   training_days = training_days, geo = geo,
                                   value_type = value_type, test_lag_group = test_lag_group,
-                                  tau = "_all", model_save_dir = model_save_dir)
+                                  model_save_dir = model_save_dir)
   if (model_backend == "quantgen") return(model_path)
   sub("\\.rds$", paste0("_backend_", model_backend, ".rds"), model_path)
 }
@@ -323,17 +323,18 @@ validate_genuine_event_options <- function(df, genuine_training,
   invisible(TRUE)
 }
 
+# An unset training_end_date: NULL, a zero-length value or "".
+is_empty_date <- function(x) {
+  length(x) == 0L || (length(x) == 1L && identical(as.character(x), ""))
+}
+
 # Resolve and validate the training cutoff shared by the forecasting entry
 # points. Only delphirf_nowcast_preprocessed() has an explicit forecast origin,
 # so only that caller
 # can enforce that the cutoff is not later than the origin.
 validate_training_end_date <- function(training_end_date, default,
                                        forecast_origin = NULL) {
-  if (length(training_end_date) == 0L ||
-      (length(training_end_date) == 1L &&
-       identical(as.character(training_end_date), ""))) {
-    training_end_date <- default
-  }
+  if (is_empty_date(training_end_date)) training_end_date <- default
   if (length(training_end_date) != 1L) {
     stop("training_end_date must be empty or one valid date.", call. = FALSE)
   }
@@ -539,6 +540,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
   best_score <- Inf
   candidate_scores <- list()
 
+  # The lag group's label in model file names: "8", or "8_14" for a range.
+  prefix_for_lag <- paste(as.character(test_lag[seq_len(min(2L, length(test_lag)))]),
+                          collapse = "_")
   for (lambda in lambda_candidates) {
     for (gamma in gamma_candidates) {
       for (lag_pad in lag_pad_candidates){
@@ -564,12 +568,6 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
           val_data$.cv_row_id <- NULL
 
           if (nrow(train_data) < 10L || nrow(val_data) == 0L) next
-
-          if (length(test_lag) == 1) {
-            prefix_for_lag <- as.character(test_lag)
-          } else {
-            prefix_for_lag <- paste0(as.character(test_lag[1]), "_", as.character(test_lag[2]))
-          }
 
           results <- revision_forecast(
             train_data = train_data, test_data = val_data, taus = taus,
@@ -710,7 +708,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #' @return A tibble containing the available forecasts across requested lag
 #'   groups. Its `"dropped_test_rows"` attribute lists the test rows left out
 #'   because a predictor is missing (see [incomplete_test_rows()]), with a
-#'   `test_lag_group` column.
+#'   `test_lag_group` column; it is a 0x0 data frame when no row was left out.
 #'
 #' @importFrom dplyr %>% filter bind_rows
 #' @export
@@ -852,13 +850,8 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
     }
   }
   result <- tibble::as_tibble(bind_rows(test_data_list))
-  attr(result, "dropped_test_rows") <- if (length(dropped_list)) {
-    as.data.frame(bind_rows(dropped_list))
-  } else {
-    data.frame(reference_date = as.Date(character()), report_date = as.Date(character()),
-               lag = numeric(), missing_features = character(), reason = character(),
-               test_lag_group = character())
-  }
+  # A 0x0 data frame when nothing was left out, as the high-level wrappers return.
+  attr(result, "dropped_test_rows") <- as.data.frame(bind_rows(dropped_list))
   return(result)
 
 }
