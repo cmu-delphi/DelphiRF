@@ -41,7 +41,11 @@ and revision-magnitude features (see \code{\link[=add_lagged_terms]{add_lagged_t
 
 \item{value_type}{Character indicating the type of values ('count' or 'fraction').}
 
-\item{temporal_resol}{Character specifying temporal resolution ('daily' or 'weekly').}
+\item{temporal_resol}{\code{"daily"} or \code{"weekly"}, chosen by the user. \code{"weekly"}
+treats the archive as strictly weekly: reference and report dates are moved
+to the end of their epiweek and only the last report in each epiweek is
+kept, with a warning when that ignores reports (data revised more often
+than weekly, such as weekly reference dates with daily revisions).}
 
 \item{smoothed}{Logical indicating that supplied values are already smoothed.
 When \code{TRUE}, preprocessing skips its seven-day moving average.}

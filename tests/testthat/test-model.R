@@ -43,6 +43,17 @@ for (cov in c(dayofweek_covariate)){
 }
 covariates <- c(main_covariate, dayofweek_covariate)
 
+# Training rows at one reporting lag for the revision_forecast() tests: random
+# predictor and target around `level`, weights features in [0, 1].
+single_lag_train <- function(nn, lag = 3L, start = as.Date("2021-01-01"), seed = NULL,
+                             target_delay = lag, level = 0) {
+  if (!is.null(seed)) set.seed(seed)
+  dates <- seq(start, by = "day", length.out = nn)
+  data.frame(reference_date = dates, report_date = dates + lag, target_date = dates + target_delay,
+             lag = lag, log_value_7dav = rnorm(nn, level), log_value_target = rnorm(nn, level),
+             value_7dav_diff = runif(nn), value_slope_diff = runif(nn))
+}
+
 test_that("testing the generation of model filename prefix", {
   model_file_name <- generate_filename(indicator, signal,
                                        geo_level, signal_suffix, lambda, gamma,
@@ -51,7 +62,7 @@ test_that("testing the generation of model filename prefix", {
   expected <- str_interp(
     file.path(
       model_save_dir,
-      "chng_outpatient_state/${format(training_end_date, date_format)}_tw365_lambda0.1_gamma0.1.rds"
+      "chng_outpatient_state/${format(training_end_date, date_format)}_tau_all_tw365_lambda0.1_gamma0.1.rds"
     )
   )
   expect_equal(model_file_name, expected)
@@ -147,7 +158,7 @@ test_that("testing generating or loading the model", {
   lambda <- 0.1
   model_file_name <- generate_filename(indicator, signal,
                                        geo_level, signal_suffix, lambda, gamma,
-                                       geo=geo, test_lag_group=test_lag_group, tau=tau,
+                                       geo=geo, test_lag_group=test_lag_group,
                                        training_end_date=training_end_date,
                                        training_days=training_days,
                                        model_save_dir=model_save_dir)
@@ -358,7 +369,7 @@ test_that("testing making predictions", {
   tau <- 0.5
   model_file_name <- generate_filename(indicator, signal,
                                        geo_level, signal_suffix, lambda, gamma,
-                                       geo=geo, test_lag_group=test_lag_group, tau=tau,
+                                       geo=geo, test_lag_group=test_lag_group,
                                        training_end_date=training_end_date,
                                        training_days=training_days,
                                        model_save_dir=model_save_dir)
@@ -500,7 +511,8 @@ test_that("revision_forecast with train_models=FALSE loads cached model and prod
     geo              = "pa",
     training_days    = nn_train,
     make_predictions = TRUE,
-    working_scale    = "log_value"
+    working_scale    = "log_value",
+    revision_offset  = FALSE
   )
 
   result_fit <- do.call(
@@ -523,19 +535,8 @@ test_that("revision_forecast without predictions still fits every lambda-gamma m
   dir.create(tmpdir)
   on.exit(unlink(tmpdir, recursive = TRUE))
 
-  set.seed(7)
   nn <- 60
-  dates <- seq(as.Date("2021-01-01"), by = "day", length.out = nn)
-  train_data <- data.frame(
-    reference_date   = dates,
-    report_date      = dates + 3L,
-    target_date      = dates + 3L,
-    lag              = 3L,
-    log_value_7dav   = rnorm(nn),
-    log_value_target = rnorm(nn),
-    value_7dav_diff  = rnorm(nn),
-    value_slope_diff = rnorm(nn)
-  )
+  train_data <- single_lag_train(nn, seed = 7)
 
   result <- revision_forecast(
     train_data = train_data, test_data = train_data[0, ], taus = 0.5,
@@ -543,7 +544,7 @@ test_that("revision_forecast without predictions still fits every lambda-gamma m
     lambda = c(0.1, 1), gamma = c(0.1, 1),
     model_save_dir = tmpdir, indicator = "test", signal = "sig",
     geo = "pa", training_days = nn, working_scale = "log_value",
-    train_models = TRUE, make_predictions = FALSE
+    train_models = TRUE, make_predictions = FALSE, revision_offset = FALSE
   )
 
   expect_equal(nrow(result), 0L)
@@ -751,18 +752,13 @@ test_that("get_prediction returns monotone quantiles", {
 test_that("forecasts carry WIS on both the working and the reporting scale", {
   cache <- tempfile("wis-cache-")
   on.exit(unlink(cache, recursive = TRUE))
-  set.seed(3)
-  nn <- 60
-  dates <- seq(as.Date("2021-01-01"), by = "day", length.out = nn)
-  train <- data.frame(reference_date = dates, report_date = dates + 3L, target_date = dates + 3L, lag = 3L,
-                      log_value_7dav = rnorm(nn, 5), log_value_target = rnorm(nn, 5),
-                      value_7dav_diff = runif(nn), value_slope_diff = runif(nn))
+  train <- single_lag_train(60, seed = 3, level = 5)
   test <- train[1:5, ]
   taus <- c(0.1, 0.5, 0.9)
   for (scale in c("log_value", "log_ratio")) {
     result <- revision_forecast(train, test, taus = taus, smoothed_target = FALSE,
                                 params_list = "log_value_7dav", working_scale = scale,
-                                model_save_dir = cache)
+                                model_save_dir = cache, revision_offset = FALSE)
     expect_false("wis" %in% names(result))
     working <- as.matrix(result[paste0("predicted_tau", taus, "_working")])
     reporting <- as.matrix(result[paste0("predicted_tau", taus)])
@@ -780,16 +776,12 @@ test_that("forecasts carry WIS on both the working and the reporting scale", {
 test_that("a group whose test rows all lack predictors returns no forecasts", {
   cache <- tempfile("empty-cache-")
   on.exit(unlink(cache, recursive = TRUE))
-  nn <- 40
-  dates <- seq(as.Date("2021-01-01"), by = "day", length.out = nn)
-  train <- data.frame(reference_date = dates, report_date = dates + 3L, target_date = dates + 3L, lag = 3L,
-                      log_value_7dav = rnorm(nn), log_value_target = rnorm(nn),
-                      value_7dav_diff = runif(nn), value_slope_diff = runif(nn))
+  train <- single_lag_train(40, seed = 4)
   test <- train[1:3, ]
   test$log_value_7dav <- NA_real_
   result <- revision_forecast(train, test, taus = c(0.1, 0.5, 0.9), smoothed_target = FALSE,
                               params_list = "log_value_7dav", working_scale = "log_value",
-                              model_save_dir = cache)
+                              model_save_dir = cache, revision_offset = FALSE)
   expect_equal(nrow(result), 0L)
   # The model is still fitted and saved for this group.
   expect_length(list.files(cache, pattern = "[.]rds$", recursive = TRUE), 1L)
@@ -927,19 +919,14 @@ test_that("cross-validation handles fewer eligible rows than requested folds", {
 test_that("training rows whose target matures after the training end date are dropped", {
   cache <- tempfile("maturity-cache-")
   on.exit(unlink(cache, recursive = TRUE))
-  set.seed(5)
-  nn <- 40
-  dates <- seq(as.Date("2024-01-01"), by = "day", length.out = nn)
-  train <- data.frame(reference_date = dates, report_date = dates + 2L, lag = 2L,
-                      target_date = dates + 7L, log_value_7dav = rnorm(nn),
-                      log_value_target = rnorm(nn), value_7dav_diff = runif(nn),
-                      value_slope_diff = runif(nn))
-  end <- dates[30]
+  train <- single_lag_train(40, lag = 2L, start = as.Date("2024-01-01"), seed = 5,
+                            target_delay = 7L)
+  end <- train$reference_date[30]
   fit_once <- function(data) {
     revision_forecast(data, data[1:2, ], taus = 0.5, smoothed_target = FALSE,
                       params_list = "log_value_7dav", working_scale = "log_value",
                       training_end_date = as.character(end), model_save_dir = cache,
-                      make_predictions = FALSE)
+                      make_predictions = FALSE, revision_offset = FALSE)
     path <- list.files(cache, pattern = "[.]rds$", full.names = TRUE, recursive = TRUE)
     model <- readRDS(path)
     unlink(path)
@@ -965,18 +952,14 @@ test_that("training rows whose target matures after the training end date are dr
 test_that("a constant training response is fitted and saved like any other", {
   cache <- tempfile("constant-cache-")
   on.exit(unlink(cache, recursive = TRUE))
-  set.seed(9)
-  nn <- 30
-  dates <- as.Date("2024-01-01") + 0:(nn - 1)
-  train <- data.frame(reference_date = dates, report_date = dates + 2L, target_date = dates + 2L,
-                      lag = 2L, log_value_7dav = rnorm(nn), value_7dav_diff = runif(nn),
-                      value_slope_diff = runif(nn), log_value_target = log1p(50))
+  train <- single_lag_train(30, lag = 2L, start = as.Date("2024-01-01"), seed = 9)
+  train$log_value_target <- log1p(50)
   test <- train[1:3, ]
   test$log_value_7dav[2] <- NA
   result <- revision_forecast(train, test, taus = c(0.1, 0.5, 0.9), smoothed_target = FALSE,
                               params_list = "log_value_7dav", lambda = c(0.1, 1),
                               gamma = c(0.1, 1), working_scale = "log_value",
-                              model_save_dir = cache)
+                              model_save_dir = cache, revision_offset = FALSE)
   # One forecast set per lambda-gamma pair, for the rows with every predictor.
   expect_setequal(paste(result$lambda, result$gamma),
                   c("0.1 0.1", "0.1 1", "1 0.1", "1 1"))

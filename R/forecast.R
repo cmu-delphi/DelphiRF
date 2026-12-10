@@ -43,7 +43,7 @@
 #'   level (`log_value_7dav` with `smoothed_target = TRUE`, `log_value_raw`
 #'   otherwise), entered as a fixed offset (coefficient one, not penalized);
 #'   predictions add \eqn{Z_\ell}{Z_l} back, so they stay on the target's
-#'   working scale. `FALSE` (default) fits the target directly.
+#'   working scale (default). `FALSE` fits the target directly.
 #' @template train_models-template
 #' @template make_predictions-template
 #' @template model_save_dir-template
@@ -58,6 +58,7 @@
 #' @template gamma-template
 #' @template value_type-template
 #' @template working_scale-template
+#' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
 #'
@@ -70,9 +71,7 @@
 #'   reason, in the `"dropped_test_rows"` attribute (see
 #'   [incomplete_test_rows()]), and their count is reported with `message()`.
 #'
-#' @importFrom dplyr %>% select bind_rows
-#' @importFrom tidyr drop_na
-#' @importFrom rlang syms
+#' @importFrom dplyr %>%
 #' @export
 revision_forecast <- function(train_data, test_data, taus,
                               smoothed_target=TRUE,
@@ -92,11 +91,15 @@ revision_forecast <- function(train_data, test_data, taus,
                               make_predictions=TRUE,
                               model_backend = c("quantreg", "quantgen"),
                               time_limit = NULL,
-                              revision_offset = FALSE) {
+                              revision_offset = TRUE,
+                              extras_penalty = c("fixed", "pivotal"),
+                              extras_c = 1.1,
+                              extras_clip = NULL) {
 
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
   working_scale <- check_working_scale(working_scale)
+  extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
 
   if (!all(c("report_date", "target_date") %in% names(train_data))) {
     stop("train_data needs report_date and target_date columns, so that only rows ",
@@ -115,24 +118,135 @@ revision_forecast <- function(train_data, test_data, taus,
     stop("Not enough data to train.")
   }
 
-  if (is.null(lagged_term_list)) {
-    if (temporal_resol == "daily") {
-      lagged_term_list <- c(1, 7)
-    } else if (temporal_resol == "weekly") {
-      lagged_term_list <- c(7, 14)
-    } else {
-      stop("Invalid temporal_resol value. Choose 'weekly' or 'daily'.")
-    }
-  }
-
+  lagged_term_list <- default_lagged_term_list(lagged_term_list, temporal_resol)
   check_lagged_term_list(lagged_term_list, temporal_resol)
   if (is.null(params_list)) {
     params_list <- create_params_list(train_data, lagged_term_list, temporal_resol)
   }
 
-  # Settings a cached model must share with this call before it is reused
-  # (see get_model()); the response, predictors and data are added there.
-  fit_contract <- list(
+  fit_contract <- forecast_fit_contract(train_data, training_end_date, training_days,
+                                        test_lag_group, temporal_resol)
+
+  if (smoothed_target) {
+    response <- "log_value_target_7dav"
+  } else {
+    response <- "log_value_target"
+  }
+  offset <- revision_offset_column(revision_offset, smoothed_target)
+  check_offset_columns(offset, train_data, test_data)
+
+  train_data <- complete_training_rows(train_data, params_list, response, offset)
+  # Renumber the rows as this function always has (saved models keep the row
+  # labels in their residuals); revision_forecast_multi() keeps its own labels.
+  rownames(train_data) <- NULL
+  if (!nrow(train_data)) {
+    warning(sprintf(
+      "No training rows after preprocessing [geo=%s lag_group=%s]; skipping",
+      geo, test_lag_group
+    ))
+    return(tibble::tibble())
+  }
+
+  selected_test <- forecast_test_rows(test_data, params_list, response, offset,
+                                      make_predictions, geo, test_lag_group)
+  test_data <- selected_test$test
+
+  # Fit (or load) one model per lambda-gamma combination; predict with each
+  # only when requested, so a training-only call still saves every model.
+  test_data_list <- list()
+  for (l in lambda) {
+    for (g in gamma) {
+      model_path <- model_cache_path(model_save_dir, indicator, signal, geo_level,
+                                     signal_suffix, l, g, training_end_date, training_days,
+                                     geo, value_type, test_lag_group, model_backend)
+      obj <- get_model(model_path, train_data, params_list, response, taus,
+                       l, g, lp_solver, train_models,
+                       model_backend = model_backend, time_limit = time_limit,
+                       fit_contract = fit_contract, offset = offset,
+                       extras_penalty = extras$penalty, extras_c = extras$c,
+                       extras_clip = extras$clip)
+
+      # Every test row may lack a predictor; the models are still fitted
+      # and saved, and this group then has no forecasts.
+      if (make_predictions && nrow(test_data)) {
+        test_data_list <- append(test_data_list, list(
+          get_prediction(test_data, taus, params_list, response, obj,
+                         make_evaluation=TRUE)
+        ))
+      }
+    }
+  }
+
+  finish_forecast(test_data_list, taus, response, working_scale, selected_test$dropped)
+}
+
+# Columns a fit and its forecasts read.
+FIT_BASIC_COLS <- c("reference_date", "lag", "report_date")
+FIT_WEIGHT_COLS <- c("value_slope_diff", "value_7dav_diff")
+
+# The training rows of one fit: its model columns, rows with a missing value
+# dropped.
+complete_training_rows <- function(train, params_list, response, offset) {
+  train <- train[, unique(c(FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset)),
+                 drop = FALSE]
+  train[stats::complete.cases(train), , drop = FALSE]
+}
+
+# The test rows of one fit that have every predictor (and the offset), and the
+# rows left out (see incomplete_test_rows()), reported with a message. Without
+# predictions the test rows are returned unchanged and none are left out.
+forecast_test_rows <- function(test, params_list, response, offset, make_predictions,
+                               geo, test_lag_group) {
+  needed <- unique(c(params_list, offset))
+  if (!make_predictions) {
+    return(list(test = test, dropped = incomplete_test_rows(test[0, , drop = FALSE], needed)))
+  }
+  dropped <- incomplete_test_rows(test, needed)
+  if (nrow(dropped)) {
+    message(sprintf(
+      "%d test row(s) not forecast: missing predictor values [geo=%s lag_group=%s]",
+      nrow(dropped), geo, test_lag_group))
+  }
+  complete <- stats::complete.cases(test[, unique(c(needed, FIT_BASIC_COLS)), drop = FALSE])
+  test <- test[complete, unique(c(FIT_BASIC_COLS, params_list, response, offset)), drop = FALSE]
+  rownames(test) <- NULL
+  list(test = test, dropped = dropped)
+}
+
+# File of a cached model, before get_model() adds the contract hash.
+model_cache_path <- function(model_save_dir, indicator, signal, geo_level, signal_suffix,
+                             lambda, gamma, training_end_date, training_days, geo,
+                             value_type, test_lag_group, model_backend) {
+  model_path <- generate_filename(indicator = indicator, signal = signal,
+                                  geo_level = geo_level, signal_suffix = signal_suffix,
+                                  lambda = lambda, gamma = gamma,
+                                  training_end_date = training_end_date,
+                                  training_days = training_days, geo = geo,
+                                  value_type = value_type, test_lag_group = test_lag_group,
+                                  model_save_dir = model_save_dir)
+  if (model_backend == "quantgen") return(model_path)
+  sub("\\.rds$", paste0("_backend_", model_backend, ".rds"), model_path)
+}
+
+# Stack the forecasts of one fit, add the reporting-scale predictions and WIS,
+# and attach the left-out test rows.
+finish_forecast <- function(results, taus, response, working_scale, dropped) {
+  result <- dplyr::bind_rows(results)
+  if (nrow(result)) {
+    result <- exponentiate_preds(result, taus, working_scale = working_scale)
+    result <- add_reporting_wis(result, taus, response, working_scale)
+  }
+  result <- tibble::as_tibble(result)
+  attr(result, "dropped_test_rows") <- dropped
+  result
+}
+
+# Settings a cached model must share with the forecast call before it is reused
+# (see get_model()); the response, predictors and data are added there.
+# `train_data` holds the training rows after the cutoff filter.
+forecast_fit_contract <- function(train_data, training_end_date, training_days,
+                                  test_lag_group, temporal_resol) {
+  list(
     training_end_date = as.character(as.Date(training_end_date)),
     training_days = as.numeric(training_days),
     test_lag_group = as.character(test_lag_group),
@@ -148,85 +262,6 @@ revision_forecast <- function(train_data, test_data, taus,
       rlang::hash(anchors)
     } else NA_character_
   )
-
-  if (smoothed_target) {
-    response <- "log_value_target_7dav"
-  } else {
-    response <- "log_value_target"
-  }
-  offset <- revision_offset_column(revision_offset, smoothed_target)
-  if (!is.null(offset) && !(offset %in% names(train_data) && offset %in% names(test_data))) {
-    stop("revision_offset = TRUE needs the offset column '", offset, "' in train_data and test_data.")
-  }
-
-  basic_cols <- c("reference_date", "lag", "report_date")
-  extra_cols <- c("value_slope_diff", "value_7dav_diff")
-
-  selected_train_cols <- c(basic_cols, params_list, extra_cols, response, offset)
-  train_data <- train_data[, unique(selected_train_cols)] %>% drop_na()
-
-  if (!nrow(train_data)) {
-    warning(sprintf(
-      "No training rows after preprocessing [geo=%s lag_group=%s]; skipping",
-      geo, test_lag_group
-    ))
-    return(tibble::tibble())
-  }
-
-  needed <- unique(c(params_list, offset))
-  dropped_test_rows <- incomplete_test_rows(test_data[0, , drop = FALSE], needed)
-  if (make_predictions) {
-    dropped_test_rows <- incomplete_test_rows(test_data, needed)
-    if (nrow(dropped_test_rows)) {
-      message(sprintf(
-        "%d test row(s) not forecast: missing predictor values [geo=%s lag_group=%s]",
-        nrow(dropped_test_rows), geo, test_lag_group))
-    }
-    test_data <- test_data %>%
-      drop_na(!!!syms(unique(c(needed, basic_cols)))) %>%
-      select(dplyr::all_of(unique(c(basic_cols, params_list, response, offset))))
-  }
-
-  # Fit (or load) one model per lambda-gamma combination; predict with each
-  # only when requested, so a training-only call still saves every model.
-  test_data_list <- list()
-  for (l in lambda) {
-    for (g in gamma) {
-      model_path <- generate_filename(indicator=indicator, signal=signal,
-                                      geo_level=geo_level, signal_suffix=signal_suffix,
-                                      lambda=l, gamma=g, training_end_date=training_end_date,
-                                      training_days=training_days,
-                                      geo=geo, value_type=value_type,
-                                      test_lag_group=test_lag_group, tau="_all",
-                                      model_save_dir=model_save_dir)
-      if (model_backend != "quantgen") {
-        model_path <- sub("\\.rds$", paste0("_backend_", model_backend, ".rds"),
-                          model_path)
-      }
-      obj <- get_model(model_path, train_data, params_list, response, taus,
-                       l, g, lp_solver, train_models,
-                       model_backend = model_backend, time_limit = time_limit,
-                       fit_contract = fit_contract, offset = offset)
-
-      # Every test row may lack a predictor; the models are still fitted
-      # and saved, and this group then has no forecasts.
-      if (make_predictions && nrow(test_data)) {
-        test_data_list <- append(test_data_list, list(
-          get_prediction(test_data, taus, params_list, response, obj,
-                         make_evaluation=TRUE)
-        ))
-      }
-    }
-  }
-
-  result <- bind_rows(test_data_list)
-  if (nrow(result)) {
-    result <- exponentiate_preds(result, taus, working_scale = working_scale)
-    result <- add_reporting_wis(result, taus, response, working_scale)
-  }
-  result <- tibble::as_tibble(result)
-  attr(result, "dropped_test_rows") <- dropped_test_rows
-  return(result)
 }
 
 #' Test rows that cannot be forecast because a predictor is missing
@@ -288,17 +323,18 @@ validate_genuine_event_options <- function(df, genuine_training,
   invisible(TRUE)
 }
 
+# An unset training_end_date: NULL, a zero-length value or "".
+is_empty_date <- function(x) {
+  length(x) == 0L || (length(x) == 1L && identical(as.character(x), ""))
+}
+
 # Resolve and validate the training cutoff shared by the forecasting entry
 # points. Only delphirf_nowcast_preprocessed() has an explicit forecast origin,
 # so only that caller
 # can enforce that the cutoff is not later than the origin.
 validate_training_end_date <- function(training_end_date, default,
                                        forecast_origin = NULL) {
-  if (length(training_end_date) == 0L ||
-      (length(training_end_date) == 1L &&
-       identical(as.character(training_end_date), ""))) {
-    training_end_date <- default
-  }
+  if (is_empty_date(training_end_date)) training_end_date <- default
   if (length(training_end_date) != 1L) {
     stop("training_end_date must be empty or one valid date.", call. = FALSE)
   }
@@ -390,6 +426,7 @@ validate_training_end_date <- function(training_end_date, default,
 #' @template signal_suffix-template
 #' @template value_type-template
 #' @template working_scale-template
+#' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
 #'
@@ -424,9 +461,13 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
                                  genuine_testing = TRUE,
                                  model_backend = c("quantreg", "quantgen"),
                                  time_limit = NULL,
-                                 revision_offset = FALSE) {
+                                 revision_offset = TRUE,
+                                 extras_penalty = c("fixed", "pivotal"),
+                                 extras_c = 1.1,
+                                 extras_clip = NULL) {
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
+  extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   working_scale <- check_working_scale(working_scale)
   validate_genuine_event_options(df, genuine_training, genuine_testing)
   if (is.null(model_save_dir)) {
@@ -499,6 +540,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
   best_score <- Inf
   candidate_scores <- list()
 
+  # The lag group's label in model file names: "8", or "8_14" for a range.
+  prefix_for_lag <- paste(as.character(test_lag[seq_len(min(2L, length(test_lag)))]),
+                          collapse = "_")
   for (lambda in lambda_candidates) {
     for (gamma in gamma_candidates) {
       for (lag_pad in lag_pad_candidates){
@@ -525,12 +569,6 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 
           if (nrow(train_data) < 10L || nrow(val_data) == 0L) next
 
-          if (length(test_lag) == 1) {
-            prefix_for_lag <- as.character(test_lag)
-          } else {
-            prefix_for_lag <- paste0(as.character(test_lag[1]), "_", as.character(test_lag[2]))
-          }
-
           results <- revision_forecast(
             train_data = train_data, test_data = val_data, taus = taus,
             smoothed_target = smoothed_target,
@@ -547,7 +585,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
             training_days = training_days,
             train_models = TRUE, make_predictions = TRUE,
             model_backend = model_backend, time_limit = time_limit,
-            revision_offset = revision_offset
+            revision_offset = revision_offset,
+            extras_penalty = extras$penalty, extras_c = extras$c,
+            extras_clip = extras$clip
           )
 
           scores <- c(scores, mean(results$wis_working, na.rm=TRUE))
@@ -633,9 +673,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #'   columns form the model design matrix and, when supplied, replace automatic
 #'   predictor selection. When `NULL`, the vector is built by
 #'   [create_params_list()].
-#' @param test_lag_groups A vector of test lag groups to process. When `NULL`,
-#'   [TEST_LAG_GROUPS_DAILY] or [TEST_LAG_GROUPS_WEEKLY] is selected from
-#'   `temporal_resol`.
+#' @param test_lag_groups A vector of test lag groups to process: single lags
+#'   (`"3"`) or ranges (`"15-21"`). `NULL` (default) gives one group per lag,
+#'   for every lag of the test rows below their target lag.
 #' @param lag_pad A numeric padding value, a two-element vector giving
 #'   `c(left_pad, right_pad)`, or a named list of such values by test lag group.
 #'   For a test lag range `[a, b]`, training uses rows with lags from
@@ -658,6 +698,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #' @template gamma-template
 #' @template value_type-template
 #' @template working_scale-template
+#' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
 #'
@@ -667,7 +708,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #' @return A tibble containing the available forecasts across requested lag
 #'   groups. Its `"dropped_test_rows"` attribute lists the test rows left out
 #'   because a predictor is missing (see [incomplete_test_rows()]), with a
-#'   `test_lag_group` column.
+#'   `test_lag_group` column; it is a 0x0 data frame when no row was left out.
 #'
 #' @importFrom dplyr %>% filter bind_rows
 #' @export
@@ -692,11 +733,15 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
                      genuine_testing=TRUE,
                      model_backend = c("quantreg", "quantgen"),
                      time_limit = NULL,
-                     revision_offset = FALSE) {
+                     revision_offset = TRUE,
+                     extras_penalty = c("fixed", "pivotal"),
+                     extras_c = 1.1,
+                     extras_clip = NULL) {
 
   taus <- normalize_taus(taus)
   testing_start_date <- as.Date(testing_start_date)
   model_backend <- match.arg(model_backend)
+  extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   working_scale <- check_working_scale(working_scale)
   validate_genuine_event_options(df, genuine_training, genuine_testing)
 
@@ -705,30 +750,6 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
     default = testing_start_date,
     forecast_origin = testing_start_date
   )
-
-  # ---- Auto-detect temporal resolution from lag spacing ----
-  if ("lag" %in% names(df)) {
-    lag_vals <- sort(unique(df$lag))
-    
-    if (length(lag_vals) >= 2) {
-      lag_diffs <- unique(diff(lag_vals))
-      
-      # Detect weekly spacing
-      if (length(lag_diffs) == 1 && lag_diffs == 7) {
-        if (temporal_resol != "weekly") message("Auto-detected weekly temporal resolution from lag spacing.")
-        temporal_resol <- "weekly"
-      }
-    }
-  }
-
-  if (is.null(test_lag_groups)) {
-    if (temporal_resol == "daily") {
-      test_lag_groups = TEST_LAG_GROUPS_DAILY
-    }
-    else if (temporal_resol == "weekly") {
-      test_lag_groups = TEST_LAG_GROUPS_WEEKLY
-    }
-  }
 
   geo_train_data <- df %>%
     dplyr::filter(.data$report_date <= testing_start_date) %>%
@@ -752,18 +773,23 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
       dplyr::filter(!is.na(.data$genuine_event) & .data$genuine_event)
   }
 
+  # Default: one group per lag, for every lag forecast before the target lag.
+  if (is.null(test_lag_groups)) {
+    test_lags <- geo_test_data$lag
+    if ("target_lag" %in% names(geo_test_data)) {
+      test_lags <- test_lags[test_lags < geo_test_data$target_lag]
+    }
+    test_lag_groups <- as.character(sort(unique(test_lags)))
+  }
+
   test_data_list <- list()
   dropped_list <- list()
 
   # Split the test lag group if it's a range (e.g., "15-21")
   for (test_lag_group in test_lag_groups) {
 
-    info <- strsplit(as.character(test_lag_group), "-")[[1]]
-    if (length(info) == 1) {
-      test_lag <- as.integer(info[1])
-    } else {
-      test_lag <- c(as.integer(info[1]), as.integer(info[2]))
-    }
+    # "3" is one lag; "15-21" is a range.
+    test_lag <- as.integer(strsplit(as.character(test_lag_group), "-")[[1]])
 
     # Retrieve hyperparameters for the given test lag group
     l_p <- handle_hyperparam(lag_pad, test_lag_group)
@@ -792,7 +818,9 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
       training_days = training_days, train_models = train_models,
       make_predictions = make_predictions,
       model_backend = model_backend, time_limit = time_limit,
-      revision_offset = revision_offset
+      revision_offset = revision_offset,
+      extras_penalty = extras$penalty, extras_c = extras$c,
+      extras_clip = extras$clip
     )
 
     test_data_list <- append(test_data_list, list(results))
@@ -803,13 +831,8 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
     }
   }
   result <- tibble::as_tibble(bind_rows(test_data_list))
-  attr(result, "dropped_test_rows") <- if (length(dropped_list)) {
-    as.data.frame(bind_rows(dropped_list))
-  } else {
-    data.frame(reference_date = as.Date(character()), report_date = as.Date(character()),
-               lag = numeric(), missing_features = character(), reason = character(),
-               test_lag_group = character())
-  }
+  # A 0x0 data frame when nothing was left out, as the high-level wrappers return.
+  attr(result, "dropped_test_rows") <- as.data.frame(bind_rows(dropped_list))
   return(result)
 
 }

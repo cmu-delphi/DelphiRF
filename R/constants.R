@@ -17,10 +17,12 @@
 #'   `quantgen` backend.
 #' - `YITL`: column holding the log-transformed provisional value,
 #'   `log_value_raw`.
-#' - `SLOPE`: column holding the log 7-day slope, `log_7dav_slope`.
+#' - `SLOPE`: deprecated, to be removed (DelphiRF never uses it); the column
+#'   name `log_7dav_slope`.
 #' - `Y7DAV`: column holding the log-transformed 7-day average,
 #'   `log_value_7dav`; always a model predictor.
-#' - `RESPONSE`: column holding the unsmoothed log target, `log_value_target`.
+#' - `RESPONSE`: deprecated, to be removed (DelphiRF never uses it); the
+#'   column name `log_value_target` of the unsmoothed log target.
 #' - `LOG_LAG`: column holding the inverse-lag predictor `inv_log_lag`, equal
 #'   to `1 / (lag + 1)`. It is added when the training data span more than one
 #'   lag.
@@ -28,10 +30,10 @@
 #'   indicators, Monday to Sunday.
 #' - `WEEK_ISSUES`: week-of-month indicators for the report date. Weeks 4 and
 #'   later are the baseline category (see [add_weekofmonth()]).
-#' - `TEST_LAG_GROUPS_DAILY`: default test lag groups for daily data. The
-#'   groups cover lags 0 to 59, so they suit target lags of 60 days.
-#' - `TEST_LAG_GROUPS_WEEKLY`: default test lag groups for weekly data,
-#'   lags 0 to 70 in steps of 7 days.
+#' - `TEST_LAG_GROUPS_DAILY`: deprecated, to be removed (the default lag
+#'   groups are now one per lag); the former daily groups, lags 0 to 59.
+#' - `TEST_LAG_GROUPS_WEEKLY`: deprecated, to be removed; the former weekly
+#'   groups, lags 0 to 70 in steps of 7 days.
 #'
 #' @name constants
 NULL
@@ -99,3 +101,4 @@ TEST_LAG_GROUPS_DAILY <- c(as.character(0:14), c("15-21", "22-35", "36-49", "50-
 #' @rdname constants
 #' @export
 TEST_LAG_GROUPS_WEEKLY <- c(as.character(seq(0, 70, 7)))
+

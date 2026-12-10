@@ -10,7 +10,10 @@ fit_quantreg_lasso(
   taus,
   lambda = 0.1,
   case_weights = NULL,
-  standardize = TRUE
+  standardize = TRUE,
+  extras_penalty = c("fixed", "pivotal"),
+  extras_c = 1.1,
+  extras_alpha = 0.1
 )
 }
 \arguments{
@@ -26,9 +29,24 @@ preserving first-occurrence order.}
 \item{case_weights}{Optional non-negative observation weights.}
 
 \item{standardize}{Whether to center and scale predictors before fitting.}
+
+\item{extras_penalty}{\code{"fixed"} (default): every predictor gets \code{lambda}.
+\code{"pivotal"}: each predictor matching \verb{log_delta_*} or \verb{W*_issue} gets, at
+quantile level \code{tau}, the penalty
+\code{extras_c * sqrt(tau * (1 - tau)) * qnorm(1 - extras_alpha / (2 * p)) * sqrt(sum((w * x_j)^2))}, where \code{x_j} is its standardized column, \code{w} the
+case weights and \code{p} the number of fitted predictors. This is the pivotal
+penalty of Belloni and Chernozhukov (2011), with their simulated quantile
+of the score's maximum replaced by its Gaussian union bound
+\code{qnorm(1 - extras_alpha / (2 * p))}. The other predictors keep \code{lambda}.}
+
+\item{extras_c}{Positive multiplier of the pivotal penalty (their \code{c}).}
+
+\item{extras_alpha}{Level of the pivotal penalty's normal quantile (their
+\code{alpha}).}
 }
 \value{
-A \code{delphirf_quantreg_lasso} object.
+A \code{delphirf_quantreg_lasso} object. With \code{extras_penalty = "pivotal"} it also holds \code{extras_penalty}: the method, \code{extras_c},
+\code{extras_alpha} and the penalty matrix (fitted predictors by quantile).
 }
 \description{
 \code{quantreg} ignores its ordinary \code{weights} argument for penalized fits. This
@@ -57,4 +75,9 @@ of \code{fits} has the fields of an \code{rq.fit.lasso} result (\code{coefficien
 \code{residuals}, \code{tau}, \code{lambda}, \code{it}), with \code{it} (iteration counts) \code{NA}
 because the simplex does not report them, followed by \code{solver} and
 \code{fallback_reason}.
+}
+\references{
+Belloni, A. and Chernozhukov, V. (2011). l1-penalized quantile
+regression in high-dimensional sparse models. \emph{The Annals of Statistics},
+39(1), 82-130. \doi{10.1214/10-AOS827}
 }

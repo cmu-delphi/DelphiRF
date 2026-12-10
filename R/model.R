@@ -20,33 +20,20 @@ normalize_taus <- function(taus) {
 #'   for left padding and the second for right padding.
 #' @return The rows whose reporting lag falls in the padded lag interval.
 #'
-#' @importFrom rlang .data .env
+#' @importFrom rlang .data
 #'
 #' @export
 data_filteration <- function(test_lag, data, lag_pad) {
-  if (length(lag_pad) == 1) {
-    lag_pad_l <- lag_pad
-    lag_pad_r <- lag_pad
-  } else {
-    lag_pad_l <- lag_pad[1]
-    lag_pad_r <- lag_pad[2]
-    if (length(lag_pad) > 2) {
-      warning("lag_pad has more than two elements. Only the first two will be used.")
-    }
+  if (length(lag_pad) > 2) {
+    warning("lag_pad has more than two elements. Only the first two will be used.")
   }
-  if (length(test_lag) == 1) {
-    test_lag_l <- test_lag
-    test_lag_r <- test_lag
-  } else {
-    test_lag_l <- test_lag[1]
-    test_lag_r <- test_lag[2]
-    if (length(test_lag) > 2) {
-      warning("test_lag has more than two elements. Only the first two will be used.")
-    }
+  if (length(test_lag) > 2) {
+    warning("test_lag has more than two elements. Only the first two will be used.")
   }
-  filtered_data <- data %>%
-    filter(.data$lag >= test_lag_l - lag_pad_l & .data$lag <= test_lag_r + lag_pad_r)
-  return (filtered_data)
+  # One value applies to both ends; two give c(left, right).
+  pad <- rep_len(lag_pad, 2L)
+  lags <- rep_len(test_lag, 2L)
+  data %>% filter(.data$lag >= lags[1] - pad[1] & .data$lag <= lags[2] + pad[2])
 }
 
 #' Rearrange quantile predictions to prevent crossing
@@ -92,8 +79,11 @@ get_prediction <- function(test_data, taus, covariates, response, obj,
     stop("Model not found. Ensure the model is trained or loaded before prediction.")
   }
 
-  # Generate predictions
-  y_hat_all <- predict(obj, newx = as.matrix(test_data[covariates]))
+  # Generate predictions. A model fitted with `extras_clip` clips its
+  # log-delta predictors to the stored training bounds first; test_data itself
+  # is returned unchanged.
+  newx <- clip_extras(as.matrix(test_data[covariates]), attr(obj, "extras_clip"))
+  y_hat_all <- predict(obj, newx = newx)
   y_hat_all <- matrix(as.numeric(y_hat_all), nrow= dim(test_data)[1])
   # A model fitted to the remaining revision R = response - offset predicts R;
   # adding the offset back gives the response's quantiles.
@@ -255,6 +245,13 @@ offset_response <- function(train_data, response, offset = NULL) {
   y - as.numeric(train_data[[offset]])
 }
 
+# Stop unless both frames hold the offset column (when there is one).
+check_offset_columns <- function(offset, train_data, test_data) {
+  if (!is.null(offset) && !(offset %in% names(train_data) && offset %in% names(test_data))) {
+    stop("revision_offset = TRUE needs the offset column '", offset, "' in train_data and test_data.")
+  }
+}
+
 # The offset column of `revision_offset = TRUE`: the provisional value at the
 # smoothing level of the target (log_value_7dav for the seven-day-average
 # target, log_value_raw otherwise).
@@ -296,6 +293,80 @@ save_model_atomically <- function(obj, model_path) {
     stop("Could not move the fitted model into place: ", model_path, call. = FALSE)
   }
   invisible(model_path)
+}
+
+# The "extra" predictors of extras_penalty = "pivotal": the revision features
+# log_delta_value_7dav_lag* and the week-of-month indicators W*_issue.
+# extras_clip acts on the revision features only (the indicators are 0/1).
+#
+# Why: with one lambda shared by all predictors, the lasso penalty is fixed while
+# the check loss grows with the number of training rows, so at the usual sample
+# sizes these features are effectively unpenalized. The log-delta feature is
+# built from first reports, which are noisy, and in single-location (Naive) fits
+# both kinds were fitted to noise and added extreme forecasts; the newest
+# forecast rows can also carry log-delta values far outside the training range,
+# which the linear term then extrapolates.
+EXTRAS_PATTERN <- "^log_delta_|^W[0-9]+_issue$"
+EXTRAS_CLIP_PATTERN <- "^log_delta_"
+
+check_extras_c <- function(extras_c) {
+  if (length(extras_c) != 1L || !is.numeric(extras_c) || !is.finite(extras_c) || extras_c <= 0) {
+    stop("extras_c must be one positive number.", call. = FALSE)
+  }
+}
+
+# Validate the extras options once, at the user-facing entry points.
+check_extras_options <- function(extras_penalty, extras_c, extras_clip, model_backend) {
+  extras_penalty <- match.arg(extras_penalty, c("fixed", "pivotal"))
+  if (identical(extras_penalty, "pivotal")) {
+    if (!identical(model_backend, "quantreg")) {
+      stop("extras_penalty = \"pivotal\" needs model_backend = \"quantreg\".", call. = FALSE)
+    }
+    check_extras_c(extras_c)
+  }
+  if (!is.null(extras_clip)) {
+    if (length(extras_clip) != 2L || !is.numeric(extras_clip) || anyNA(extras_clip) ||
+        extras_clip[1] < 0 || extras_clip[2] > 1 || extras_clip[1] >= extras_clip[2]) {
+      stop("extras_clip must be NULL or two increasing probabilities in [0, 1].", call. = FALSE)
+    }
+    extras_clip <- as.numeric(extras_clip)
+  }
+  list(penalty = extras_penalty, c = as.numeric(extras_c), clip = extras_clip)
+}
+
+# The contract entries of the extras options; empty at the defaults, so models
+# fitted with the defaults keep their contract and cache names.
+extras_contract <- function(extras_penalty, extras_c, extras_clip) {
+  c(if (identical(extras_penalty, "pivotal")) {
+      list(extras_penalty = "pivotal", extras_c = as.numeric(extras_c))
+    },
+    if (!is.null(extras_clip)) list(extras_clip = as.numeric(extras_clip)))
+}
+
+# Clip bounds of the log-delta predictors: per column, the `probs` quantiles of
+# its finite training values (columns with fewer than two are not clipped).
+extras_clip_bounds <- function(x, probs) {
+  columns <- grep(EXTRAS_CLIP_PATTERN, colnames(x), value = TRUE)
+  bounds <- lapply(columns, function(column) {
+    values <- x[, column]
+    values <- values[is.finite(values)]
+    if (length(values) < 2L) return(NULL)
+    stats::quantile(values, probs, names = FALSE)
+  })
+  names(bounds) <- columns
+  bounds <- bounds[!vapply(bounds, is.null, logical(1))]
+  list(probs = as.numeric(probs), bounds = bounds)
+}
+
+# Clip the log-delta columns of a predictor matrix to stored bounds; NULL
+# bounds (a model fitted without extras_clip) leave it unchanged.
+clip_extras <- function(newx, extras_clip) {
+  if (is.null(extras_clip)) return(newx)
+  for (column in intersect(names(extras_clip$bounds), colnames(newx))) {
+    b <- extras_clip$bounds[[column]]
+    newx[, column] <- pmin(pmax(newx[, column], b[1]), b[2])
+  }
+  newx
 }
 
 # Stop unless a cached model was fitted under exactly the requested contract.
@@ -360,29 +431,33 @@ check_fit_contract <- function(obj, contract, model_path) {
 #'   fitted to `response - offset` (the offset's coefficient is fixed at one),
 #'   the column name is stored in the `offset` attribute and the contract, and
 #'   [get_prediction()] adds the offset back.
+#' @template extras-template
 #' @return The trained or loaded model object, with its file in the
-#'   `model_path` attribute.
+#'   `model_path` attribute. With `extras_clip`, the clip bounds are stored in
+#'   its `extras_clip` attribute and applied by [get_prediction()]. Non-default
+#'   extras options enter the contract; the defaults do not.
 #'
 #' @importFrom stringr str_interp
 get_model <- function(model_path, train_data, covariates, response, taus,
                       lambda, gamma, lp_solver, train_models,
                       model_backend = c("quantreg", "quantgen"),
-                      time_limit = NULL, fit_contract = list(), offset = NULL) {
+                      time_limit = NULL, fit_contract = list(), offset = NULL,
+                      extras_penalty = "fixed", extras_c = 1.1, extras_clip = NULL) {
   model_backend <- match.arg(model_backend)
-  x <- as.matrix(train_data[covariates])
-  storage.mode(x) <- "double"
-  y <- offset_response(train_data, response, offset)
-  weights <- observation_weights(train_data, gamma)
+  inputs <- model_inputs(train_data, covariates, response, offset, gamma)
   # The offset enters the contract only when used, so models fitted without
   # one keep their cache names.
   if (!is.null(offset)) fit_contract <- c(fit_contract, list(offset = offset))
+  # Likewise the extras options, only when they differ from the defaults.
+  fit_contract <- c(fit_contract, extras_contract(extras_penalty, extras_c, extras_clip))
   contract <- c(fit_contract, list(
     response = response, covariates = as.character(covariates),
     taus = as.numeric(taus), lambda = as.numeric(lambda), gamma = as.numeric(gamma),
     model_backend = model_backend,
     lp_solver = if (model_backend == "quantgen") lp_solver else NA_character_,
     feature_schema = FEATURE_SCHEMA_VERSION,
-    data_fingerprint = rlang::hash(list(x = unname(x), y = y, weights = weights))
+    data_fingerprint = rlang::hash(list(x = unname(inputs$x), y = inputs$y,
+                                        weights = inputs$weights))
   ))
   model_path <- sub("\\.rds$", paste0("_c", substr(rlang::hash(contract), 1L, 8L), ".rds"),
                     model_path)
@@ -391,29 +466,10 @@ get_model <- function(model_path, train_data, covariates, response, taus,
     if (!train_models && !file.exists(model_path)) {
       warning(str_interp("user requested use of cached model but file ${model_path} does not exist; training new model"))
     }
-    if (model_backend == "quantreg") {
-      obj <- fit_quantreg_lasso(
-        x, y, taus = taus, lambda = lambda, case_weights = weights,
-        standardize = TRUE
-      )
-    } else {
-      if (!requireNamespace("quantgen", quietly = TRUE)) {
-        stop("The optional 'quantgen' package is required only when model_backend='quantgen'. ",
-             "Install quantgen or use the default model_backend='quantreg'.")
-      }
-      quantgen_args <- list(
-        x, y, tau = taus, lambda = lambda, standardize = TRUE,
-        lp_solver = lp_solver, intercept = TRUE, weights = weights
-      )
-      if (!is.null(time_limit)) quantgen_args$time_limit <- time_limit
-      obj <- do.call(quantgen::quantile_lasso, quantgen_args)
-    }
-
-    attr(obj, "gamma") <- gamma
-    attr(obj, "lambda") <- lambda
-    attr(obj, "lp_solver") <- lp_solver
-    attr(obj, "model_backend") <- model_backend
-    attr(obj, "offset") <- offset
+    obj <- fit_model(inputs, taus, lambda, gamma, lp_solver, model_backend,
+                     time_limit = time_limit, offset = offset,
+                     extras_penalty = extras_penalty, extras_c = extras_c,
+                     extras_clip = extras_clip)
     attr(obj, "fit_contract") <- contract
     save_model_atomically(obj, model_path)
   } else {
@@ -424,6 +480,47 @@ get_model <- function(model_path, train_data, covariates, response, taus,
   attr(obj, "model_path") <- model_path
 
   return(obj)
+}
+
+# The design matrix, response (minus the offset, if any) and observation
+# weights of one fit.
+model_inputs <- function(train_data, covariates, response, offset, gamma) {
+  x <- as.matrix(train_data[covariates])
+  storage.mode(x) <- "double"
+  list(x = x, y = offset_response(train_data, response, offset),
+       weights = observation_weights(train_data, gamma))
+}
+
+# Fit one model with the chosen backend and attach the attributes that
+# get_prediction() reads. get_model() adds the contract and caches it;
+# revision_forecast_multi() also uses it directly for unsaved and bundled fits.
+fit_model <- function(inputs, taus, lambda, gamma, lp_solver, model_backend,
+                      time_limit = NULL, offset = NULL, extras_penalty = "fixed",
+                      extras_c = 1.1, extras_clip = NULL) {
+  if (model_backend == "quantreg") {
+    obj <- fit_quantreg_lasso(
+      inputs$x, inputs$y, taus = taus, lambda = lambda, case_weights = inputs$weights,
+      standardize = TRUE, extras_penalty = extras_penalty, extras_c = extras_c
+    )
+  } else {
+    if (!requireNamespace("quantgen", quietly = TRUE)) {
+      stop("The optional 'quantgen' package is required only when model_backend='quantgen'. ",
+           "Install quantgen or use the default model_backend='quantreg'.")
+    }
+    quantgen_args <- list(
+      inputs$x, inputs$y, tau = taus, lambda = lambda, standardize = TRUE,
+      lp_solver = lp_solver, intercept = TRUE, weights = inputs$weights
+    )
+    if (!is.null(time_limit)) quantgen_args$time_limit <- time_limit
+    obj <- do.call(quantgen::quantile_lasso, quantgen_args)
+  }
+  attr(obj, "gamma") <- gamma
+  attr(obj, "lambda") <- lambda
+  attr(obj, "lp_solver") <- lp_solver
+  attr(obj, "model_backend") <- model_backend
+  attr(obj, "offset") <- offset
+  if (!is.null(extras_clip)) attr(obj, "extras_clip") <- extras_clip_bounds(inputs$x, extras_clip)
+  obj
 }
 
 #' Fit weighted lasso quantile regressions with quantreg
@@ -462,10 +559,38 @@ get_model <- function(model_path, train_data, covariates, response, taus,
 #' @param lambda Non-negative lasso penalty. The intercept is unpenalized.
 #' @param case_weights Optional non-negative observation weights.
 #' @param standardize Whether to center and scale predictors before fitting.
-#' @return A `delphirf_quantreg_lasso` object.
+#' @param extras_penalty `"fixed"` (default): every predictor gets `lambda`.
+#'   `"pivotal"`: each predictor matching `log_delta_*` or `W*_issue` gets, at
+#'   quantile level `tau`, the penalty
+#'   `extras_c * sqrt(tau * (1 - tau)) * qnorm(1 - extras_alpha / (2 * p)) *
+#'   sqrt(sum((w * x_j)^2))`, where `x_j` is its standardized column, `w` the
+#'   case weights and `p` the number of fitted predictors. This is the pivotal
+#'   penalty of Belloni and Chernozhukov (2011), with their simulated quantile
+#'   of the score's maximum replaced by its Gaussian union bound
+#'   `qnorm(1 - extras_alpha / (2 * p))`. The other predictors keep `lambda`.
+#' @param extras_c Positive multiplier of the pivotal penalty (their `c`).
+#' @param extras_alpha Level of the pivotal penalty's normal quantile (their
+#'   `alpha`).
+#' @return A `delphirf_quantreg_lasso` object. With `extras_penalty =
+#'   "pivotal"` it also holds `extras_penalty`: the method, `extras_c`,
+#'   `extras_alpha` and the penalty matrix (fitted predictors by quantile).
+#' @references Belloni, A. and Chernozhukov, V. (2011). l1-penalized quantile
+#'   regression in high-dimensional sparse models. *The Annals of Statistics*,
+#'   39(1), 82-130. \doi{10.1214/10-AOS827}
 #' @export
 fit_quantreg_lasso <- function(x, y, taus, lambda = 0.1,
-                               case_weights = NULL, standardize = TRUE) {
+                               case_weights = NULL, standardize = TRUE,
+                               extras_penalty = c("fixed", "pivotal"),
+                               extras_c = 1.1, extras_alpha = 0.1) {
+  extras_penalty <- match.arg(extras_penalty)
+  pivotal <- identical(extras_penalty, "pivotal")
+  if (pivotal) {
+    check_extras_c(extras_c)
+    if (length(extras_alpha) != 1L || !is.finite(extras_alpha) ||
+        extras_alpha <= 0 || extras_alpha >= 1) {
+      stop("extras_alpha must lie strictly between zero and one.")
+    }
+  }
   x <- as.matrix(x)
   storage.mode(x) <- "double"
   y <- as.numeric(y)
@@ -511,7 +636,24 @@ fit_quantreg_lasso <- function(x, y, taus, lambda = 0.1,
   weighted_design <- fit_design * case_weights
   weighted_y <- y * case_weights
   penalty <- c(0, rep(lambda, ncol(x)))[active_columns]
+  if (pivotal) {
+    # Pivotal penalty (Belloni and Chernozhukov 2011, Annals of Statistics
+    # 39(1):82-130, doi:10.1214/10-AOS827): lambda_j(tau) = c * sqrt(tau(1-tau))
+    # * z * ||w x_j||, the scale that column j's quantile score reaches from
+    # noise alone, with z = qnorm(1 - alpha / (2p)) the Gaussian union bound in
+    # place of their simulated quantile. A feature is kept only when its effect
+    # exceeds that; predictors that are not extras keep the fixed lambda.
+    is_extra <- c(FALSE, grepl(EXTRAS_PATTERN, colnames(x)))[active_columns]
+    extras_z <- stats::qnorm(1 - extras_alpha / (2 * (ncol(weighted_design) - 1L)))
+    extras_norm <- sqrt(colSums(weighted_design^2))
+    penalty_for <- function(tau) {
+      out <- penalty
+      out[is_extra] <- extras_c * sqrt(tau * (1 - tau)) * extras_z * extras_norm[is_extra]
+      out
+    }
+  }
   fits <- lapply(taus, function(tau) {
+    if (pivotal) penalty <- penalty_for(tau)
     tryCatch(
       quantreg::rq.fit.lasso(
         weighted_design, weighted_y, tau = tau, lambda = penalty
@@ -545,6 +687,14 @@ fit_quantreg_lasso <- function(x, y, taus, lambda = 0.1,
   # Recorded only when the fallback was used, so a model fitted entirely by
   # the interior-point solver is the same object as before the fallback.
   if (any(solvers != "interior point")) model$solvers <- solvers
+  # Likewise recorded only for the pivotal extras penalty.
+  if (pivotal) {
+    penalties <- vapply(taus, penalty_for, numeric(length(active_columns)))
+    penalties <- matrix(penalties, nrow = length(active_columns))
+    dimnames(penalties) <- list(colnames(design)[active_columns], paste0("tau", taus))
+    model$extras_penalty <- list(method = "pivotal", extras_c = extras_c,
+                                 extras_alpha = extras_alpha, penalty = penalties)
+  }
   structure(model, class = "delphirf_quantreg_lasso")
 }
 
@@ -655,21 +805,19 @@ coef.delphirf_quantreg_lasso <- function(object, ...) {
 #' @template gamma-template
 #' @template value_type-template
 #' @template test_lag_group-template
-#' @param tau Decimal quantile to be predicted. Values must be between 0 and 1.
-#' @param model_mode Boolean, indicates whether the file name is for a model.
 #' @template training_end_date-template
 #' @template training_days-template
 #' @template model_save_dir-template
 #'
-#' @return Path to file containing model object.
+#' @return Path to the `.rds` file of a model fitted at every quantile level
+#'   (the name records `tau_all`).
 #'
 #' @importFrom stringr str_interp
 #'
 generate_filename <- function(indicator, signal,
                               geo_level, signal_suffix, lambda, gamma,
                               training_end_date, training_days=365, geo="",
-                              value_type = "", test_lag_group="", tau="",
-                              model_mode = TRUE,
+                              value_type = "", test_lag_group="",
                               model_save_dir=default_model_save_dir()) {
   if (lambda != "") {
     lambda <- str_interp("lambda${lambda}")
@@ -683,14 +831,8 @@ generate_filename <- function(indicator, signal,
   if (is.numeric(training_days)) {
     training_days <- str_interp("tw${as.character(training_days)}")
   }
-  if (tau != "") {
-    tau <- str_interp("tau${tau}")
-  }
-  if (model_mode) {
-    file_type <- ".rds"
-  } else {
-    file_type <- ".csv.gz"
-  }
+  # One model holds every quantile level.
+  tau <- "tau_all"
   training_end_date <- tryCatch(
     format(as.Date(training_end_date), "%Y%m%d"),
     error = function(e) {
@@ -707,7 +849,7 @@ generate_filename <- function(indicator, signal,
   filename <- paste0(
     # Drop any empty strings.
     paste(filename_components[filename_components != ""], collapse="_"),
-    file_type
+    ".rds"
   )
   return(file.path(model_save_dir, foldername, filename))
 }
@@ -747,5 +889,5 @@ create_params_list <- function(train_data, lagged_term_list, temporal_resol) {
     paste0(modeled_weekdays, "_issue")
   )
 
-  if (temporal_resol == "daily") c(params_list, weekday_params) else params_list
+  if (resolution_spec(temporal_resol)$weekday_indicators) c(params_list, weekday_params) else params_list
 }

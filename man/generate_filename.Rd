@@ -16,8 +16,6 @@ generate_filename(
   geo = "",
   value_type = "",
   test_lag_group = "",
-  tau = "",
-  model_mode = TRUE,
   model_save_dir = default_model_save_dir()
 )
 }
@@ -67,10 +65,6 @@ sets how predictions are transformed back.}
 \code{"3"}, or a range, such as \code{"15-21"}. It is used in the model cache file
 name.}
 
-\item{tau}{Decimal quantile to be predicted. Values must be between 0 and 1.}
-
-\item{model_mode}{Boolean, indicates whether the file name is for a model.}
-
 \item{model_save_dir}{Directory for model cache files. On R 4.0 and later,
 models are stored by default in DelphiRF's platform-specific user cache
 directory, as returned by \code{tools::R_user_dir("DelphiRF", "cache")}, so they
@@ -78,7 +72,8 @@ can be reused across R sessions. Older R versions use a session temporary
 directory. Supply an explicit path to use a different location.}
 }
 \value{
-Path to file containing model object.
+Path to the \code{.rds} file of a model fitted at every quantile level
+(the name records \code{tau_all}).
 }
 \description{
 Construct filename for model with given parameters

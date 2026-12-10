@@ -8,20 +8,7 @@ library(testthat)
 # training data, weights and settings, so identical file names mean identical
 # fits. A control alters releases reported on `c` to show the tests can fail.
 
-# One location with daily (or weekly) reference dates, each released at
-# several lags; later releases revise earlier ones upward.
-make_archive <- function(weekly = FALSE, n_reference = 120, max_lag = 20) {
-  set.seed(11)
-  step <- if (weekly) 7 else 1
-  references <- as.Date("2023-01-07") + step * (0:(n_reference - 1))
-  lags <- step * (0:max_lag)
-  archive <- expand.grid(ref = references, lag = lags)
-  level <- 200 + 50 * sin(seq_along(references) / 9)
-  completeness <- 1 - 0.5 * exp(-archive$lag / (4 * step))
-  archive$value <- round(level[match(archive$ref, references)] * completeness +
-                           stats::rnorm(nrow(archive), sd = 3))
-  archive[order(archive$ref, archive$lag), ]
-}
+# The archive comes from make_archive() and prepare() (helper-archives.R).
 
 # Change every release reported after `cutoff` (or, for the control, on it).
 alter_releases <- function(archive, cutoff, on_cutoff = FALSE) {
@@ -31,11 +18,6 @@ alter_releases <- function(archive, cutoff, on_cutoff = FALSE) {
   archive
 }
 
-prepare <- function(archive, ref_lag, weekly = FALSE) {
-  data_preprocessing(archive, "value", "ref", "lag", ref_lag,
-                     temporal_resol = if (weekly) "weekly" else "daily",
-                     smoothed = weekly)
-}
 
 run_delphirf <- function(df, origin, cache, weekly = FALSE) {
   result <- suppressMessages(delphirf_nowcast_preprocessed(

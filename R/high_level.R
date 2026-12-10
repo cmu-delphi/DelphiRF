@@ -7,12 +7,6 @@ as_delphirf_date <- function(x, argument) {
   out
 }
 
-infer_temporal_resolution <- function(reference_date) {
-  dates <- sort(unique(reference_date))
-  gaps <- unique(as.numeric(diff(dates)))
-  if (length(gaps) && all(gaps %% 7 == 0)) "weekly" else "daily"
-}
-
 validate_nowcast_dots <- function(dots) {
   reserved <- intersect(
     names(dots),
@@ -31,6 +25,96 @@ bind_nowcast_results <- function(results, dropped) {
   out <- tibble::as_tibble(dplyr::bind_rows(results))
   attr(out, "dropped_test_rows") <- as.data.frame(dplyr::bind_rows(dropped))
   out
+}
+
+# Check a raw revision archive: a data frame with the value, reference-date and
+# lag columns, valid dates and whole non-negative lags. Returns the archive
+# with numeric lags and the reference and report dates of its rows.
+validate_archive <- function(data, value_col, refd_col, lag_col) {
+  if (!is.data.frame(data)) stop("data must be a data frame.", call. = FALSE)
+  required <- unique(c(value_col, refd_col, lag_col))
+  missing <- setdiff(required, names(data))
+  if (length(missing)) {
+    stop("data is missing required column(s): ", paste(missing, collapse = ", "),
+         call. = FALSE)
+  }
+  reference_date <- as_delphirf_date(data[[refd_col]], refd_col)
+  lag <- suppressWarnings(as.numeric(data[[lag_col]]))
+  if (anyNA(lag) || any(!is.finite(lag)) || any(lag < 0) ||
+      any(lag != floor(lag))) {
+    stop(lag_col, " must contain non-negative whole numbers of days.",
+         call. = FALSE)
+  }
+  data[[lag_col]] <- lag
+  list(data = data, reference_date = reference_date, report_date = reference_date + lag)
+}
+
+# Forecasts issued at each origin, for every location of `data`: each location
+# is prepared once (targets known by `target_as_of`), then nowcast at every
+# origin, keeping the rows reported on that origin. The forecasts and the
+# left-out test rows carry the origin in `forecast_date` and, when `geo_col`
+# is present, the location.
+nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_col,
+                               refd_col, lag_col, ref_lag, geo_col, suffixes,
+                               lagged_term_list, value_type, smoothed, smoothed_target,
+                               real_reference_dates_only, model_save_dir, training_days,
+                               genuine_training, genuine_testing, model_backend,
+                               time_limit, dots) {
+  working_scale <- if (value_type == "fraction" && length(value_col) >= 2L) {
+    "log_ratio"
+  } else {
+    "log_value"
+  }
+  has_geo <- !is.null(geo_col) && geo_col %in% names(data)
+  if (has_geo && anyNA(data[[geo_col]])) {
+    stop(geo_col, " must not contain missing locations.", call. = FALSE)
+  }
+  rows_by_geo <- if (has_geo) {
+    split(seq_len(nrow(data)), as.character(data[[geo_col]]), drop = TRUE)
+  } else {
+    list(all = seq_len(nrow(data)))
+  }
+  # Label rows with their origin and location.
+  label <- function(rows_out, origin, rows) {
+    rows_out$forecast_date <- origin
+    if (has_geo) rows_out[[geo_col]] <- data[[geo_col]][rows[1L]]
+    rows_out
+  }
+  results <- list()
+  dropped <- list()
+  for (geo_name in names(rows_by_geo)) {
+    rows <- rows_by_geo[[geo_name]]
+    prepared <- data_preprocessing(
+      data[rows, , drop = FALSE], value_col = value_col, refd_col = refd_col,
+      lag_col = lag_col, ref_lag = ref_lag, suffixes = suffixes,
+      lagged_term_list = lagged_term_list, value_type = value_type,
+      temporal_resol = resolution, smoothed = smoothed,
+      real_reference_dates_only = real_reference_dates_only,
+      target_as_of_date = target_as_of)
+    if (!nrow(prepared)) next
+    for (i in seq_along(origins)) {
+      origin <- origins[[i]]
+      call_args <- c(list(
+        df = prepared, testing_start_date = origin,
+        smoothed_target = smoothed_target,
+        lagged_term_list = lagged_term_list, temporal_resol = resolution,
+        geo = geo_name, value_type = value_type, working_scale = working_scale,
+        model_save_dir = model_save_dir, training_days = training_days,
+        genuine_training = genuine_training, genuine_testing = genuine_testing,
+        model_backend = model_backend, time_limit = time_limit), dots)
+      result <- do.call(delphirf_nowcast_preprocessed, call_args)
+      geo_dropped <- attr(result, "dropped_test_rows")
+      if (nrow(result)) {
+        result <- result[result$report_date == origin, , drop = FALSE]
+        if (nrow(result)) results[[length(results) + 1L]] <- label(result, origin, rows)
+      }
+      if (!is.null(geo_dropped) && nrow(geo_dropped)) {
+        geo_dropped <- geo_dropped[geo_dropped$report_date == origin, , drop = FALSE]
+        if (nrow(geo_dropped)) dropped[[length(dropped) + 1L]] <- label(geo_dropped, origin, rows)
+      }
+    }
+  }
+  bind_nowcast_results(results, dropped)
 }
 
 #' Produce an operational DelphiRF nowcast from a revision archive
@@ -55,9 +139,14 @@ bind_nowcast_results <- function(results, dropped) {
 #' @param suffixes Suffixes passed to [data_preprocessing()].
 #' @param lagged_term_list Optional positive feature lags, in days.
 #' @param value_type Either `"count"` or `"fraction"`.
-#' @param temporal_resol `"daily"`, `"weekly"`, or `"auto"`. Automatic
-#'   detection chooses weekly only when all distinct reference-date gaps are
-#'   multiples of seven days.
+#' @param temporal_resol `"daily"` (default) or `"weekly"`, chosen by the
+#'   user; DelphiRF does not detect it. `"daily"` keeps every report date: use
+#'   it for daily data and for weekly reference dates revised on any day (with
+#'   `smoothed = TRUE` and `real_reference_dates_only = TRUE` for weekly
+#'   values). `"weekly"` treats the data as strictly weekly: reference and
+#'   report dates are moved to the end of their epiweek (Saturday), only the
+#'   last report within each epiweek is kept, the value counts as already
+#'   smoothed, lag terms are whole weeks, and no weekday indicators are used.
 #' @param smoothed Whether the supplied value is already smoothed.
 #' @param smoothed_target Whether to model the prepared seven-day-average
 #'   target. By default this follows `smoothed`.
@@ -88,7 +177,7 @@ delphirf_nowcast <- function(
     lag_col = "lag", ref_lag = REF_LAG,
     geo_col = "geo_value", suffixes = "", lagged_term_list = NULL,
     value_type = c("count", "fraction"),
-    temporal_resol = c("auto", "daily", "weekly"), smoothed = FALSE,
+    temporal_resol = c("daily", "weekly"), smoothed = FALSE,
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
@@ -98,90 +187,26 @@ delphirf_nowcast <- function(
   model_backend <- match.arg(model_backend)
   dots <- list(...)
   validate_nowcast_dots(dots)
-  if (!is.data.frame(data)) stop("data must be a data frame.", call. = FALSE)
-  required <- unique(c(value_col, refd_col, lag_col))
-  missing <- setdiff(required, names(data))
-  if (length(missing)) {
-    stop("data is missing required column(s): ", paste(missing, collapse = ", "),
-         call. = FALSE)
-  }
-  reference_date <- as_delphirf_date(data[[refd_col]], refd_col)
-  lag <- suppressWarnings(as.numeric(data[[lag_col]]))
-  if (anyNA(lag) || any(!is.finite(lag)) || any(lag < 0) ||
-      any(lag != floor(lag))) {
-    stop(lag_col, " must contain non-negative whole numbers of days.",
-         call. = FALSE)
-  }
-  data[[lag_col]] <- lag
-  report_date <- reference_date + lag
+  archive <- validate_archive(data, value_col, refd_col, lag_col)
 
-  if (is.null(as_of)) as_of <- max(report_date)
+  if (is.null(as_of)) as_of <- max(archive$report_date)
   as_of <- as_delphirf_date(as_of, "as_of")
   if (length(as_of) != 1L) stop("as_of must be one date.", call. = FALSE)
-
-  known <- report_date <= as_of
-  data <- data[known, , drop = FALSE]
+  # An operational nowcast sees only the releases reported by its origin.
+  known <- archive$report_date <= as_of
+  data <- archive$data[known, , drop = FALSE]
   if (!nrow(data)) stop("No releases were reported on or before as_of.", call. = FALSE)
-  reference_date <- reference_date[known]
-  resolution <- if (temporal_resol == "auto") {
-    infer_temporal_resolution(reference_date)
-  } else {
-    temporal_resol
-  }
-  working_scale <- if (value_type == "fraction" && length(value_col) >= 2L) {
-    "log_ratio"
-  } else {
-    "log_value"
-  }
 
-  has_geo <- !is.null(geo_col) && geo_col %in% names(data)
-  if (has_geo && anyNA(data[[geo_col]])) {
-    stop(geo_col, " must not contain missing locations.", call. = FALSE)
-  }
-  rows_by_geo <- if (has_geo) {
-    split(seq_len(nrow(data)), as.character(data[[geo_col]]), drop = TRUE)
-  } else {
-    list(all = seq_len(nrow(data)))
-  }
-  results <- list()
-  dropped <- list()
-  for (geo_name in names(rows_by_geo)) {
-    rows <- rows_by_geo[[geo_name]]
-    prepared <- data_preprocessing(
-      data[rows, , drop = FALSE], value_col = value_col, refd_col = refd_col,
-      lag_col = lag_col, ref_lag = ref_lag, suffixes = suffixes,
-      lagged_term_list = lagged_term_list, value_type = value_type,
-      temporal_resol = resolution, smoothed = smoothed,
-      real_reference_dates_only = real_reference_dates_only,
-      target_as_of_date = as_of)
-    if (!nrow(prepared)) next
-    call_args <- c(list(
-      df = prepared, testing_start_date = as_of,
-      smoothed_target = smoothed_target,
-      lagged_term_list = lagged_term_list, temporal_resol = resolution,
-      geo = geo_name, value_type = value_type, working_scale = working_scale,
-      model_save_dir = model_save_dir, training_days = training_days,
-      genuine_training = genuine_training, genuine_testing = genuine_testing,
-      model_backend = model_backend, time_limit = time_limit), dots)
-    result <- do.call(delphirf_nowcast_preprocessed, call_args)
-    geo_dropped <- attr(result, "dropped_test_rows")
-    result <- result[result$report_date == as_of, , drop = FALSE]
-    if (nrow(result)) {
-      result$forecast_date <- as_of
-      if (has_geo) result[[geo_col]] <- data[[geo_col]][rows[1L]]
-      results[[length(results) + 1L]] <- result
-    }
-    if (!is.null(geo_dropped) && nrow(geo_dropped)) {
-      geo_dropped <- geo_dropped[
-        geo_dropped$report_date == as_of, , drop = FALSE]
-      if (nrow(geo_dropped)) {
-        geo_dropped$forecast_date <- as_of
-        if (has_geo) geo_dropped[[geo_col]] <- data[[geo_col]][rows[1L]]
-        dropped[[length(dropped) + 1L]] <- geo_dropped
-      }
-    }
-  }
-  bind_nowcast_results(results, dropped)
+  nowcast_at_origins(
+    data, origins = as_of, target_as_of = as_of,
+    resolution = temporal_resol,
+    value_col = value_col, refd_col = refd_col, lag_col = lag_col, ref_lag = ref_lag,
+    geo_col = geo_col, suffixes = suffixes, lagged_term_list = lagged_term_list,
+    value_type = value_type, smoothed = smoothed, smoothed_target = smoothed_target,
+    real_reference_dates_only = real_reference_dates_only, model_save_dir = model_save_dir,
+    training_days = training_days, genuine_training = genuine_training,
+    genuine_testing = genuine_testing, model_backend = model_backend,
+    time_limit = time_limit, dots = dots)
 }
 
 #' Produce pseudoprospective DelphiRF nowcasts at multiple origins
@@ -207,7 +232,7 @@ delphirf_backtest <- function(
     lag_col = "lag", ref_lag = REF_LAG,
     geo_col = "geo_value", suffixes = "", lagged_term_list = NULL,
     value_type = c("count", "fraction"),
-    temporal_resol = c("auto", "daily", "weekly"), smoothed = FALSE,
+    temporal_resol = c("daily", "weekly"), smoothed = FALSE,
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
@@ -221,88 +246,23 @@ delphirf_backtest <- function(
   if (!length(test_dates)) stop("test_dates must contain at least one date.",
                                 call. = FALSE)
   test_dates <- sort(unique(test_dates))
-
-  if (!is.data.frame(data)) stop("data must be a data frame.", call. = FALSE)
-  required <- unique(c(value_col, refd_col, lag_col))
-  missing <- setdiff(required, names(data))
-  if (length(missing)) {
-    stop("data is missing required column(s): ", paste(missing, collapse = ", "),
-         call. = FALSE)
-  }
-  reference_date <- as_delphirf_date(data[[refd_col]], refd_col)
-  lag <- suppressWarnings(as.numeric(data[[lag_col]]))
-  if (anyNA(lag) || any(!is.finite(lag)) || any(lag < 0) ||
-      any(lag != floor(lag))) {
-    stop(lag_col, " must contain non-negative whole numbers of days.",
-         call. = FALSE)
-  }
-  data[[lag_col]] <- lag
-  report_date <- reference_date + lag
-  archive_end <- max(report_date)
+  archive <- validate_archive(data, value_col, refd_col, lag_col)
+  archive_end <- max(archive$report_date)
   if (any(test_dates > archive_end)) {
     stop("test_dates cannot be later than the latest report date in data (",
          archive_end, ").", call. = FALSE)
   }
-  resolution <- if (temporal_resol == "auto") {
-    infer_temporal_resolution(reference_date)
-  } else {
-    temporal_resol
-  }
-  working_scale <- if (value_type == "fraction" && length(value_col) >= 2L) {
-    "log_ratio"
-  } else {
-    "log_value"
-  }
-  has_geo <- !is.null(geo_col) && geo_col %in% names(data)
-  if (has_geo && anyNA(data[[geo_col]])) {
-    stop(geo_col, " must not contain missing locations.", call. = FALSE)
-  }
-  rows_by_geo <- if (has_geo) {
-    split(seq_len(nrow(data)), as.character(data[[geo_col]]), drop = TRUE)
-  } else {
-    list(all = seq_len(nrow(data)))
-  }
-  results <- list()
-  dropped <- list()
-  for (geo_name in names(rows_by_geo)) {
-    rows <- rows_by_geo[[geo_name]]
-    prepared <- data_preprocessing(
-      data[rows, , drop = FALSE], value_col = value_col, refd_col = refd_col,
-      lag_col = lag_col, ref_lag = ref_lag, suffixes = suffixes,
-      lagged_term_list = lagged_term_list, value_type = value_type,
-      temporal_resol = resolution, smoothed = smoothed,
-      real_reference_dates_only = real_reference_dates_only,
-      target_as_of_date = archive_end)
-    if (!nrow(prepared)) next
-    for (i in seq_along(test_dates)) {
-      test_date <- test_dates[[i]]
-      call_args <- c(list(
-        df = prepared, testing_start_date = test_date,
-        smoothed_target = smoothed_target,
-        lagged_term_list = lagged_term_list, temporal_resol = resolution,
-        geo = geo_name, value_type = value_type, working_scale = working_scale,
-        model_save_dir = model_save_dir, training_days = training_days,
-        genuine_training = genuine_training,
-        genuine_testing = genuine_testing, model_backend = model_backend,
-        time_limit = time_limit), dots)
-      result <- do.call(delphirf_nowcast_preprocessed, call_args)
-      geo_dropped <- attr(result, "dropped_test_rows")
-      result <- result[result$report_date == test_date, , drop = FALSE]
-      if (nrow(result)) {
-        result$forecast_date <- test_date
-        if (has_geo) result[[geo_col]] <- data[[geo_col]][rows[1L]]
-        results[[length(results) + 1L]] <- result
-      }
-      if (!is.null(geo_dropped) && nrow(geo_dropped)) {
-        geo_dropped <- geo_dropped[
-          geo_dropped$report_date == test_date, , drop = FALSE]
-        if (nrow(geo_dropped)) {
-          geo_dropped$forecast_date <- test_date
-          if (has_geo) geo_dropped[[geo_col]] <- data[[geo_col]][rows[1L]]
-          dropped[[length(dropped) + 1L]] <- geo_dropped
-        }
-      }
-    }
-  }
-  bind_nowcast_results(results, dropped)
+
+  # The whole archive is prepared once; each origin's fit uses only what was
+  # known by then, and later releases supply the retrospective targets.
+  nowcast_at_origins(
+    archive$data, origins = test_dates, target_as_of = archive_end,
+    resolution = temporal_resol,
+    value_col = value_col, refd_col = refd_col, lag_col = lag_col, ref_lag = ref_lag,
+    geo_col = geo_col, suffixes = suffixes, lagged_term_list = lagged_term_list,
+    value_type = value_type, smoothed = smoothed, smoothed_target = smoothed_target,
+    real_reference_dates_only = real_reference_dates_only, model_save_dir = model_save_dir,
+    training_days = training_days, genuine_training = genuine_training,
+    genuine_testing = genuine_testing, model_backend = model_backend,
+    time_limit = time_limit, dots = dots)
 }

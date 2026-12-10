@@ -46,7 +46,8 @@ ARGUMENTS_BEFORE <- list(delphirf_nowcast = c("data", "as_of", "value_col", "ref
 "genuine_training", "genuine_testing", "model_backend", "time_limit"
 ), get_model = c("model_path", "train_data", "covariates", "response",
 "taus", "lambda", "gamma", "lp_solver", "train_models", "model_backend",
-"time_limit", "fit_contract"))
+"time_limit", "fit_contract"), fit_quantreg_lasso = c("x", "y", "taus",
+"lambda", "case_weights", "standardize"))
 
 test_that("earlier arguments keep their positions in every changed function", {
   for (f in names(ARGUMENTS_BEFORE)) {
@@ -72,5 +73,24 @@ test_that("fully positional wrapper calls bind as before", {
     expect_identical(names(matched), before, label = paste0(f, "() positional names"))
     expect_identical(unname(unlist(matched)), unlist(values), label = paste0(f, "() positional values"))
     expect_identical(matched$model_save_dir, paste0("value_", match("model_save_dir", before)))
+  }
+})
+
+test_that("the forecasting entry points keep their documented defaults", {
+  for (f in c("revision_forecast", "revision_forecast_multi", "cv_revision_forecast",
+              "delphirf_nowcast_preprocessed")) {
+    defaults <- formals(getFromNamespace(f, "DelphiRF"))
+    expect_identical(defaults$revision_offset, TRUE, label = paste0(f, "() revision_offset"))
+    expect_identical(defaults$extras_penalty, quote(c("fixed", "pivotal")),
+                     label = paste0(f, "() extras_penalty"))
+    expect_identical(defaults$extras_c, 1.1, label = paste0(f, "() extras_c"))
+    expect_null(defaults$extras_clip, label = paste0(f, "() extras_clip"))
+    expect_identical(defaults$model_backend, quote(c("quantreg", "quantgen")),
+                     label = paste0(f, "() model_backend"))
+  }
+  for (f in c("cv_revision_forecast", "delphirf_nowcast_preprocessed")) {
+    defaults <- formals(getFromNamespace(f, "DelphiRF"))
+    expect_identical(defaults$genuine_training, TRUE, label = paste0(f, "() genuine_training"))
+    expect_identical(defaults$genuine_testing, TRUE, label = paste0(f, "() genuine_testing"))
   }
 })

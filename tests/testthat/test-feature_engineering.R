@@ -615,11 +615,13 @@ test_that("data_preprocessing handles multiple value columns correctly", {
   expect_true("log_delta_value_7dav_lag7" %in% colnames(result_df))
   expect_true("log_delta_value_7dav_lag1" %in% colnames(result_df))
 
-  weekly_result <- data_preprocessing(
+  # Daily data in weekly mode: the reports within each epiweek are collapsed to
+  # the last one, with a warning.
+  expect_warning(weekly_result <- data_preprocessing(
     df, value_col = c("cases", "deaths"), suffixes = c("_num", "_denom"),
     refd_col = "ref_date", lag_col = "lag", ref_lag = 7,
     value_type = "fraction", temporal_resol = "weekly"
-  )
+  ), "only the last report in each epiweek is kept")
   expect_true(all(weekdays(weekly_result$reference_date) == "Saturday"))
   expect_true(all(weekly_result$lag %% 7 == 0))
 

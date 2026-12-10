@@ -24,17 +24,6 @@ create_dir_not_exist <- function(path)
   invisible(path)
 }
 
-#' Check available training days
-#'
-#' @param report_date contents of input data's `report_date` column
-#' @template training_days-template
-training_days_check <- function(report_date, training_days) {
-  valid_training_days = as.integer(max(report_date) - min(report_date)) + 1
-  if (training_days > valid_training_days) {
-    warning(sprintf("Only %d days are available at most for training.", valid_training_days))
-  }
-}
-
 #' Write a message to the console with the current time
 #'
 #' @param text the body of the message to display
@@ -43,23 +32,6 @@ training_days_check <- function(report_date, training_days) {
 #' @export
 msg_ts <- function(text) {
   invisible(message(sprintf("%s --- %s", format(Sys.time()), text)))
-}
-
-#' Generate key for identifying a value_type-signal combo
-#'
-#' If `signal_suffix` is not an empty string, concatenate the two arguments.
-#' Otherwise, return only `value_type`.
-#'
-#' @template value_type-template
-#' @template signal_suffix-template
-make_key <- function(value_type, signal_suffix) {
-  if (signal_suffix == "" || is.na(signal_suffix)) {
-    key <- value_type
-  } else {
-    key <- paste(value_type, signal_suffix)
-  }
-
-  return(key)
 }
 
 #' Assert a logical value

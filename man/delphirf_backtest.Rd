@@ -15,7 +15,7 @@ delphirf_backtest(
   suffixes = "",
   lagged_term_list = NULL,
   value_type = c("count", "fraction"),
-  temporal_resol = c("auto", "daily", "weekly"),
+  temporal_resol = c("daily", "weekly"),
   smoothed = FALSE,
   smoothed_target = smoothed,
   model_save_dir = default_model_save_dir(),
@@ -52,9 +52,14 @@ treated as one series.}
 
 \item{value_type}{Either \code{"count"} or \code{"fraction"}.}
 
-\item{temporal_resol}{\code{"daily"}, \code{"weekly"}, or \code{"auto"}. Automatic
-detection chooses weekly only when all distinct reference-date gaps are
-multiples of seven days.}
+\item{temporal_resol}{\code{"daily"} (default) or \code{"weekly"}, chosen by the
+user; DelphiRF does not detect it. \code{"daily"} keeps every report date: use
+it for daily data and for weekly reference dates revised on any day (with
+\code{smoothed = TRUE} and \code{real_reference_dates_only = TRUE} for weekly
+values). \code{"weekly"} treats the data as strictly weekly: reference and
+report dates are moved to the end of their epiweek (Saturday), only the
+last report within each epiweek is kept, the value counts as already
+smoothed, lag terms are whole weeks, and no weekday indicators are used.}
 
 \item{smoothed}{Whether the supplied value is already smoothed.}
 

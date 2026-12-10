@@ -26,36 +26,6 @@ test_that("create_dir_not_exist creates missing parent directories", {
 })
 
 
-test_that("testing number of available issue dates for training", {
-  start_date <- as.Date("2022-01-01")
-  end_date <- as.Date("2022-01-09")
-  training_days <- 10
-  report_date <- seq(start_date, end_date, by = "days")
-  expect_warning(training_days_check(report_date, training_days = training_days),
-                 "Only 9 days are available at most for training.")
-
-  end_date <- as.Date("2022-01-10")
-  training_days <- 10
-  report_date <- seq(start_date, end_date, by = "days")
-  expect_silent(training_days_check(report_date, training_days = training_days))
-})
-
-test_that("testing key creation behavior", {
-  value_type <- "covid"
-  signal_suffix <- "52"
-
-  expect_equal(
-    make_key(value_type = value_type, signal_suffix = signal_suffix),
-    str_interp("${value_type} ${signal_suffix}")
-  )
-  expect_equal(
-    make_key(value_type = value_type, signal_suffix = ""), value_type
-  )
-  expect_equal(
-    make_key(value_type = value_type, signal_suffix = NA), value_type
-  )
-})
-
 test_that("testing assert command", {
   expect_equal(assert(TRUE), NULL)
   expect_error(assert(FALSE))
@@ -106,3 +76,4 @@ test_that("a hyperparameter list without the group or an 'others' entry is an er
   expect_error(handle_hyperparam(list("1" = 0.1), "5"),
                "No value for test lag group 5 and no 'others' entry")
 })
+

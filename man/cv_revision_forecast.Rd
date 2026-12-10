@@ -31,7 +31,10 @@ cv_revision_forecast(
   genuine_testing = TRUE,
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
-  revision_offset = FALSE
+  revision_offset = TRUE,
+  extras_penalty = c("fixed", "pivotal"),
+  extras_c = 1.1,
+  extras_clip = NULL
 )
 }
 \arguments{
@@ -123,6 +126,25 @@ backend.}
 
 \item{revision_offset}{Logical; fit the remaining revision with the
 provisional value as a fixed offset (see \code{\link[=revision_forecast]{revision_forecast()}}).}
+
+\item{extras_penalty}{Penalty on the "extra" predictors: the revision
+features \verb{log_delta_value_7dav_lag*} and the week-of-month indicators
+\verb{W*_issue}. \code{"fixed"} (default, the previous behaviour) gives them the
+same \code{lambda} as every other predictor. \code{"pivotal"} gives each extra
+column its own penalty per quantile level, set by the noise level of the
+quantile score (Belloni and Chernozhukov 2011, \doi{10.1214/10-AOS827};
+see \code{\link[=fit_quantreg_lasso]{fit_quantreg_lasso()}}), so an extra feature stays in the model only
+when its effect exceeds what noise alone would produce. The other
+predictors keep \code{lambda}. Only for the \code{"quantreg"} backend.}
+
+\item{extras_c}{Positive multiplier of the pivotal penalty (default 1.1);
+used only with \code{extras_penalty = "pivotal"}.}
+
+\item{extras_clip}{\code{NULL} (default, the previous behaviour) leaves forecast
+rows unchanged. Two probabilities, such as \code{c(0.005, 0.995)}, clip each
+\verb{log_delta_value_7dav_lag*} value of the forecast rows to that column's
+quantiles over the model's training rows. The bounds are stored with the
+model, so a cached model clips the same way when it is reused.}
 }
 \value{
 A list with \code{best_lambda}, \code{best_gamma} and \code{best_lag_pad}, the

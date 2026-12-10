@@ -4,14 +4,7 @@ library(testthat)
 # with the reason, rather than lost silently.
 
 make_prepared <- function() {
-  set.seed(5)
-  references <- as.Date("2023-01-07") + 0:99
-  archive <- expand.grid(ref = references, lag = 0:15)
-  level <- 200 + 50 * sin(seq_along(references) / 9)
-  archive$value <- round(level[match(archive$ref, references)] *
-                           (1 - 0.5 * exp(-archive$lag / 4)) + stats::rnorm(nrow(archive), sd = 3))
-  data_preprocessing(archive[order(archive$ref, archive$lag), ], "value", "ref", "lag", 10,
-                     temporal_resol = "daily", smoothed = FALSE)
+  prepare(make_archive(n_reference = 100, max_lag = 15, seed = 5), ref_lag = 10)
 }
 
 test_that("incomplete_test_rows lists each left-out row with its missing features", {

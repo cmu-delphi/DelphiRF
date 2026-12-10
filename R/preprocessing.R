@@ -4,11 +4,62 @@
 # these helpers.
 
 
+# What the two temporal resolutions mean, in one place. temporal_resol is chosen
+# by the user; DelphiRF does not detect it.
+# - step: days between grid reference dates and between grid report dates; lag
+#   terms and the target lag are whole steps.
+# - default_lag_terms: lag terms used when none are given.
+# - aggregated: the value is already a weekly aggregate (no 7-day average).
+# - weekday_indicators: reference- and report-weekday indicators are built.
+# - as_reference_date(): maps raw reference dates onto the grid.
+# - normalize(): maps raw reports onto the grid (weekly: the last report in each
+#   epiweek); check_reports() warns about what that ignores.
+resolution_spec <- function(temporal_resol) {
+  specs <- list(
+    daily = list(step = 1, default_lag_terms = c(1, 7), aggregated = FALSE,
+                 weekday_indicators = TRUE, as_reference_date = identity,
+                 normalize = function(df, refd_col, lag_col) df,
+                 check_reports = function(...) invisible(0L)),
+    weekly = list(step = 7, default_lag_terms = c(7, 14), aggregated = TRUE,
+                  weekday_indicators = FALSE, as_reference_date = epiweek_end,
+                  normalize = normalize_weekly_observations,
+                  check_reports = warn_sub_weekly_reports)
+  )
+  if (length(temporal_resol) != 1L || !temporal_resol %in% names(specs)) {
+    stop("Invalid temporal_resol. Choose either 'daily' or 'weekly'.")
+  }
+  specs[[temporal_resol]]
+}
+
+# The Saturday ending the epiweek (Sunday to Saturday) that contains each date.
+epiweek_end <- function(x) x + ((6L - as.POSIXlt(x)$wday) %% 7L)
+
+# Weekly mode keeps one report per reference epiweek and report epiweek. Warn
+# when the archive has more (revisions on several days of a week, or several
+# reference dates in a week): all but the last report are ignored.
+warn_sub_weekly_reports <- function(df, value_col, refd_col, lag_col) {
+  usable <- stats::complete.cases(df[, value_col, drop = FALSE])
+  reference_date <- as.Date(df[[refd_col]][usable])
+  report_date <- reference_date + df[[lag_col]][usable]
+  known <- !is.na(reference_date) & !is.na(report_date)
+  pairs <- unique(data.frame(reference_date = reference_date[known],
+                             report_date = report_date[known]))
+  ignored <- sum(duplicated(paste(epiweek_end(pairs$reference_date),
+                                  epiweek_end(pairs$report_date))))
+  if (ignored) {
+    warning(sprintf(paste0(
+      "temporal_resol = \"weekly\": %d report(s) share their reference and report ",
+      "epiweek with a later report and are ignored; only the last report in each ",
+      "epiweek is kept. The data are revised more often than weekly; use ",
+      "temporal_resol = \"daily\" to keep every revision."), ignored), call. = FALSE)
+  }
+  invisible(ignored)
+}
+
 normalize_weekly_observations <- function(df, refd_col, lag_col) {
   if (nrow(df) == 0) return(df)
   original_reference_date <- as.Date(df[[refd_col]])
   original_report_date <- original_reference_date + df[[lag_col]]
-  epiweek_end <- function(x) x + ((6L - as.POSIXlt(x)$wday) %% 7L)
   df[[refd_col]] <- epiweek_end(original_reference_date)
   df$report_date <- epiweek_end(original_report_date)
   df[[lag_col]] <- as.numeric(df$report_date - df[[refd_col]])
@@ -71,8 +122,7 @@ stop_on_conflicting_releases <- function(df, value_col, refd_col) {
 #'   gives the same rows and values as pivoting the triangle to one column per
 #'   reference date and filling down, without building the wide table.
 #'
-#' @importFrom tidyr fill pivot_wider pivot_longer replace_na expand_grid
-#' @importFrom dplyr %>% select left_join mutate arrange distinct filter everything
+#' @importFrom dplyr %>% distinct
 #' @export
 fill_missing_updates <- function(df, value_col, refd_col, lag_col, temporal_resol = "daily",
                               max_report_override = NULL, max_lag = NULL,
@@ -82,26 +132,15 @@ fill_missing_updates <- function(df, value_col, refd_col, lag_col, temporal_reso
   if (nrow(df) == 0) {
     return(data.frame())
   }
+  spec <- resolution_spec(temporal_resol)
   df$report_date <- df[[refd_col]] + df[[lag_col]]
   stop_on_conflicting_releases(df, value_col, refd_col)
+  df <- spec$normalize(df, refd_col, lag_col)
 
-  if (temporal_resol == "weekly") {
-    df <- normalize_weekly_observations(df, refd_col, lag_col)
-  }
-
-  # Generate a sequence of all possible dates
-  if (temporal_resol == "daily"){
-    all_reference_dates <- seq(min(df[[refd_col]]), max(df[[refd_col]]), by = "day")
-    all_report_dates <- seq(min(df[["report_date"]]), max(df[["report_date"]]), by = "day")
-    gap <- 1
-  } else if (temporal_resol == "weekly"){
-    all_reference_dates <- seq(min(df[[refd_col]]), max(df[[refd_col]]), by = "7 days")
-    all_report_dates <- seq(min(df[["report_date"]]), max(df[["report_date"]]), by = "7 days")
-
-    gap <- 7
-  } else {
-    stop("Invalid temporal_resol. Choose either 'daily' or 'weekly'.")
-  }
+  # Every reference and report date on the grid, one step apart.
+  gap <- spec$step
+  all_reference_dates <- seq(min(df[[refd_col]]), max(df[[refd_col]]), by = gap)
+  all_report_dates <- seq(min(df[["report_date"]]), max(df[["report_date"]]), by = gap)
 
   if (!is.null(max_report_override)) {
     max_report_override <- as.Date(max_report_override)
@@ -140,7 +179,7 @@ fill_missing_updates <- function(df, value_col, refd_col, lag_col, temporal_reso
     }
   }
 
-  if (isTRUE(real_reference_dates_only) && temporal_resol == "daily") {
+  if (isTRUE(real_reference_dates_only) && gap == 1) {
     all_reference_dates <- sort(unique(as.Date(df[[refd_col]])))
   }
   ref_num <- as.numeric(all_reference_dates)

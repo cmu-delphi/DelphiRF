@@ -17,7 +17,10 @@ get_model(
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
   fit_contract = list(),
-  offset = NULL
+  offset = NULL,
+  extras_penalty = "fixed",
+  extras_c = 1.1,
+  extras_clip = NULL
 )
 }
 \arguments{
@@ -68,10 +71,31 @@ added to the contract described above.}
 fitted to \code{response - offset} (the offset's coefficient is fixed at one),
 the column name is stored in the \code{offset} attribute and the contract, and
 \code{\link[=get_prediction]{get_prediction()}} adds the offset back.}
+
+\item{extras_penalty}{Penalty on the "extra" predictors: the revision
+features \verb{log_delta_value_7dav_lag*} and the week-of-month indicators
+\verb{W*_issue}. \code{"fixed"} (default, the previous behaviour) gives them the
+same \code{lambda} as every other predictor. \code{"pivotal"} gives each extra
+column its own penalty per quantile level, set by the noise level of the
+quantile score (Belloni and Chernozhukov 2011, \doi{10.1214/10-AOS827};
+see \code{\link[=fit_quantreg_lasso]{fit_quantreg_lasso()}}), so an extra feature stays in the model only
+when its effect exceeds what noise alone would produce. The other
+predictors keep \code{lambda}. Only for the \code{"quantreg"} backend.}
+
+\item{extras_c}{Positive multiplier of the pivotal penalty (default 1.1);
+used only with \code{extras_penalty = "pivotal"}.}
+
+\item{extras_clip}{\code{NULL} (default, the previous behaviour) leaves forecast
+rows unchanged. Two probabilities, such as \code{c(0.005, 0.995)}, clip each
+\verb{log_delta_value_7dav_lag*} value of the forecast rows to that column's
+quantiles over the model's training rows. The bounds are stored with the
+model, so a cached model clips the same way when it is reused.}
 }
 \value{
 The trained or loaded model object, with its file in the
-\code{model_path} attribute.
+\code{model_path} attribute. With \code{extras_clip}, the clip bounds are stored in
+its \code{extras_clip} attribute and applied by \code{\link[=get_prediction]{get_prediction()}}. Non-default
+extras options enter the contract; the defaults do not.
 }
 \description{
 This function retrieves a cached model if available or trains a new quantile regression model if necessary.
