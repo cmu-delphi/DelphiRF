@@ -1218,6 +1218,35 @@ test_that("forecast-only rows must use a scale represented in model training", {
   )
 })
 
+test_that("forecast-only rows must use the training upper bound", {
+  train <- single_lag_train(20, seed = 18)
+  test <- train[1:2, ]
+  train$upper_bound <- 100
+  test$upper_bound <- 1
+  expect_error(
+    revision_forecast(train, test, taus = 0.5, smoothed_target = FALSE,
+                      params_list = "log_value_7dav", revision_offset = FALSE),
+    "test data's upper_bound"
+  )
+  test$upper_bound <- 100
+  expect_silent(check_forecast_upper_bounds(train, test))
+})
+
+test_that("a location is checked against its own upper bound; a new location may differ", {
+  train <- data.frame(geo_value = rep(c("a", "b"), each = 3),
+                      upper_bound = rep(c(1, 100), each = 3))
+  expect_silent(check_forecast_upper_bounds(
+    train, data.frame(geo_value = "c", upper_bound = 5)))
+  expect_silent(check_forecast_upper_bounds(
+    train, data.frame(geo_value = "b", upper_bound = 100)))
+  expect_error(check_forecast_upper_bounds(
+    train, data.frame(geo_value = "a", upper_bound = 100)),
+    "test data's upper_bound")
+  train$upper_bound <- NA_real_
+  expect_silent(check_forecast_upper_bounds(
+    train, data.frame(geo_value = "a", upper_bound = NA_real_)))
+})
+
 test_that("a location is checked against its own training scale; a new location may have any", {
   train <- data.frame(geo_value = rep(c("a", "b"), each = 3), log1p_scale = rep(c(10, 250), each = 3))
   # A pooled fit may serve a location with no training rows, on its own scale.
@@ -1252,7 +1281,7 @@ test_that("a given upper_bound caps the forecasts of a percentage series", {
   }
   free <- run(NULL)
   # Values above the bound are capped before the log1p transformation...
-  expect_warning(capped <- run(4), "capped at it before the log1p transformation")
+  expect_warning(capped <- run(4), "capped before target and feature construction")
   quantiles <- paste0("predicted_tau", c(0.1, 0.5, 0.9))
   expect_gt(max(as.matrix(free[quantiles])), 4)
   # ... and every predicted quantile after the inverse.
@@ -1262,4 +1291,9 @@ test_that("a given upper_bound caps the forecasts of a percentage series", {
     expect_equal(capped[[q]], pmin(capped$log1p_scale * expm1(capped[[paste0(q, "_working")]]), 4))
   }
   expect_true(all(capped$upper_bound == 4))
+  model_files <- list.files(cache, pattern = "[.]rds$", recursive = TRUE, full.names = TRUE)
+  expect_true(length(model_files) > 0)
+  expect_true(any(vapply(model_files, function(path) {
+    identical(attr(readRDS(path), "fit_contract")$upper_bound, 4)
+  }, logical(1))))
 })

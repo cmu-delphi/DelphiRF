@@ -310,12 +310,18 @@ check_row_log1p_scale <- function(log1p_scale, n) {
 # Upper bound of reporting-scale values: one number or one per row of an
 # `n`-row frame; NA means none.
 check_upper_bound <- function(upper_bound, n) {
-  upper_bound <- as.numeric(upper_bound)
-  if (!length(upper_bound) %in% c(1L, n) || any(upper_bound <= 0, na.rm = TRUE)) {
-    stop("upper_bound must be NA (no bound) or a positive number, one or one per row.",
+  if (is.logical(upper_bound) && all(is.na(upper_bound))) {
+    upper_bound <- as.numeric(upper_bound)
+  }
+  valid_type <- (is.integer(upper_bound) || is.double(upper_bound)) &&
+    !is.object(upper_bound)
+  if (!valid_type || !length(upper_bound) %in% c(1L, n) ||
+      any(is.nan(upper_bound) | (!is.na(upper_bound) &
+                                  (!is.finite(upper_bound) | upper_bound <= 0)))) {
+    stop("upper_bound must be NA (no bound) or a finite positive number, one or one per row.",
          call. = FALSE)
   }
-  upper_bound
+  as.numeric(upper_bound)
 }
 
 # A user-supplied bound on reporting-scale predictions ([data_preprocessing()]
@@ -323,11 +329,16 @@ check_upper_bound <- function(upper_bound, n) {
 # (no bound), or one positive number.
 check_upper_bound_arg <- function(upper_bound) {
   if (is.null(upper_bound)) return(NULL)
-  if (length(upper_bound) != 1L ||
-      !((is.na(upper_bound) && !is.nan(upper_bound)) ||
-        (is.numeric(upper_bound) && isTRUE(upper_bound > 0)))) {
+  bare_na <- is.logical(upper_bound) && length(upper_bound) == 1L && is.na(upper_bound)
+  numeric_storage <- (is.integer(upper_bound) || is.double(upper_bound)) &&
+    !is.object(upper_bound)
+  numeric_na <- numeric_storage && length(upper_bound) == 1L &&
+    is.na(upper_bound) && !is.nan(upper_bound)
+  positive <- numeric_storage && length(upper_bound) == 1L &&
+    is.finite(upper_bound) && upper_bound > 0
+  if (!(bare_na || numeric_na || positive)) {
     stop("upper_bound must be NULL (1 for two value columns, none for one), NA (no bound) ",
-         "or one positive number.", call. = FALSE)
+         "or one finite positive number.", call. = FALSE)
   }
   as.numeric(upper_bound)
 }
@@ -336,7 +347,46 @@ check_upper_bound_arg <- function(upper_bound) {
 # data_preprocessing() writes (1 for a two-column fraction, NA for one value
 # column), else none.
 row_upper_bound <- function(data) {
-  if ("upper_bound" %in% names(data)) as.numeric(data$upper_bound) else rep(NA_real_, nrow(data))
+  bound <- if ("upper_bound" %in% names(data)) {
+    data$upper_bound
+  } else {
+    rep(NA_real_, nrow(data))
+  }
+  check_upper_bound(bound, nrow(data))
+}
+
+# Bounds represented by prepared rows, normalized for model contracts.
+recorded_upper_bounds <- function(data) {
+  sort(unique(row_upper_bound(data)), na.last = TRUE)
+}
+
+# A known location must be forecast with the same reporting-scale bound used
+# for its training rows. A pooled model may serve a new location with its own
+# bound, matching the adaptive-scale compatibility rule above.
+check_forecast_upper_bounds <- function(train_data, test_data) {
+  if (!nrow(train_data) || !nrow(test_data)) return(invisible(NULL))
+  train_bound <- row_upper_bound(train_data)
+  test_bound <- row_upper_bound(test_data)
+  key <- function(geo, bound) paste(
+    as.character(geo),
+    ifelse(is.na(bound), "<none>", sprintf("%.17g", bound)),
+    sep = "\r"
+  )
+  if ("geo_value" %in% names(train_data) && "geo_value" %in% names(test_data)) {
+    train_key <- key(train_data$geo_value, train_bound)
+    test_geo <- as.character(test_data$geo_value)
+    known <- test_geo %in% as.character(train_data$geo_value)
+    bad <- known & !key(test_geo, test_bound) %in% train_key
+  } else {
+    train_key <- key("", train_bound)
+    bad <- !key("", test_bound) %in% train_key
+  }
+  if (any(bad)) {
+    stop("The test data's upper_bound was not used to prepare this model's training data. ",
+         "Use the saved fit_contract$upper_bound when preprocessing forecast-only data, ",
+         "or refit the model for the new bound.", call. = FALSE)
+  }
+  invisible(NULL)
 }
 
 # Return working-scale values z to the reporting scale: a * expm1(z), never

@@ -549,13 +549,15 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   prepare the data with `target_as_of_date` at the origin, or re-transform
 #'   them with [add_log_transformed()].
 #' @param upper_bound Upper bound of the values on the reporting scale, for
-#'   example `100` for a percentage. Values above it are capped at it before
-#'   the log1p transformation (with a warning giving how many reported values
-#'   were capped), and the forecasting functions cap every predicted quantile
-#'   at it after the inverse transformation; it is recorded in the returned
-#'   `upper_bound` column. `NULL` (default) follows the input structure: 1 for
-#'   two value columns (a fraction), none for one. `NA` sets none. Values and
-#'   predictions are never negative either way.
+#'   example `100` for a percentage. For one value column, values above it are
+#'   capped before target and feature construction, with a warning giving how
+#'   many reported values were capped. For two value columns, the bound applies
+#'   to the derived fractions, not to numerator and denominator separately.
+#'   Forecasting functions cap every predicted quantile after the inverse
+#'   transformation. The bound is recorded in the returned `upper_bound`
+#'   column and saved-model contract. `NULL` (default) follows the input
+#'   structure: 1 for two value columns (a fraction), none for one. `NA` sets
+#'   none. Values and predictions are never negative either way.
 #' @details Lag 7 is always added to `lagged_term_list`, because weekly-change
 #'   features are required downstream. Output rows have `lag < ref_lag`, and
 #'   raw date and lag columns are normalized to `reference_date`, `report_date`,
@@ -696,6 +698,22 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     , drop = FALSE
   ]
 
+  # For a single reported value, enforce its valid range before genuine-event
+  # recording, target construction, filling, smoothing and lagged features, so
+  # an impossible raw value cannot affect any derived feature. A two-column
+  # fraction is bounded only after its components have been combined below;
+  # clipping numerator and denominator separately would change the fraction.
+  if (length(value_col) == 1L && !is.na(value_bound)) {
+    above <- !is.na(df[[value_col]]) & df[[value_col]] > value_bound
+    if (any(above)) {
+      warning(sprintf(paste0(
+        "%d reported value(s) above upper_bound = %s were capped before ",
+        "target and feature construction."), sum(above), format(value_bound)),
+        call. = FALSE)
+      df[[value_col]][above] <- value_bound
+    }
+  }
+
   genuine_event_lookup <- create_genuine_event_lookup(
     df, value_col, refd_col, lag_col, temporal_resol
   )
@@ -732,8 +750,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     } else {
       df[[value_col]][released]
     }
-    # Measured from the values the model sees: at most the upper bound.
-    if (!is.na(value_bound)) x <- pmin(x, value_bound)
+    # Single-column values were already bounded above. Fractions are combined
+    # here before their bound can be applied.
+    if (length(value_col) > 1L && !is.na(value_bound)) x <- pmin(x, value_bound)
     log1p_scale <- adaptive_log1p_scale(x)
   }
 
@@ -793,24 +812,26 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
       }
     }
   }
-  # The upper bound applies to the reporting-scale values before the log1p
-  # transformation, as it does to the predictions after the inverse: values
-  # above it are capped at it. (A two-column fraction is at most 1 already.)
+  # A two-column bound applies to the derived fractions, never to numerator or
+  # denominator separately. Single-column values were bounded before any
+  # target or feature construction, so their derived columns already inherit
+  # the bound (pmin below is only a numerical safeguard for either path).
   if (!is.na(value_bound)) {
     bounded_cols <- intersect(
       c("value_raw", "value_7dav", "value_target", "value_target_7dav",
         paste0("value_7dav_lag", lagged_term_list),
         paste0("value_7dav_start_lag", lagged_term_list)),
       colnames(merged_df))
-    # Counted over the reported releases (the input rows), not the filled grid.
-    reported <- if (length(value_col) > 1) {
-      combine_fraction(df[[value_col[1]]], df[[value_col[2]]])
-    } else df[[value_col]]
-    above <- sum(reported > value_bound, na.rm = TRUE)
-    if (above) {
-      warning(sprintf(paste0(
-        "%d reported value(s) above upper_bound = %s were capped at it before the ",
-        "log1p transformation."), above, format(value_bound)), call. = FALSE)
+    # For a fraction, count derived raw reports over retained input episodes.
+    # A single-column warning was already issued at the early clipping point.
+    if (length(value_col) > 1L) {
+      reported <- combine_fraction(df[[value_col[1]]], df[[value_col[2]]])
+      above <- sum(reported > value_bound, na.rm = TRUE)
+      if (above) {
+        warning(sprintf(paste0(
+          "%d reported fraction(s) above upper_bound = %s were capped before ",
+          "the log1p transformation."), above, format(value_bound)), call. = FALSE)
+      }
     }
     for (col in bounded_cols) merged_df[[col]] <- pmin(merged_df[[col]], value_bound)
   }

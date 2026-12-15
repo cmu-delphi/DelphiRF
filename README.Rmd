@@ -98,8 +98,8 @@ and set `model_backend = "quantgen"` when fitting a model.
 - `smoothed`: A logical value (`TRUE`/`FALSE`) indicating whether the value column is already smoothed. When `TRUE`, preprocessing does not apply its own 7-day average (default: FALSE)
 - `target_as_of_date`: An optional last report date used when constructing completed revision values
 - `revision_start_lag`: An optional common initial-report lag or per-reference-date lookup for revision magnitude features. When omitted, DelphiRF builds the lookup internally from each reference date's own first raw report.
-- `log1p_scale`: An optional positive scaling parameter `a` for the transformation `log1p(x / a)`. By default it is estimated for each location and forecast origin from the positive values reported by then.
-- `upper_bound`: An optional upper limit for the values on the original reporting scale, for example `100` for percentages. By default it is 1 for numerator and denominator columns and there is none for a single value column; `NA` sets no limit.
+- `log1p_scale`: Controls the scale of the `log1p` transformation. Leave it as `NULL` to estimate the scale from the data available at each forecast origin, or supply one positive number to use a fixed scale.
+- `upper_bound`: Sets the largest possible value on the original reporting scale. Two-column fractions default to 1, while a single value column has no upper limit. For percentages recorded from 0 to 100, use `upper_bound = 100`; use `NA` for no limit.
 
 One requested target lag, `L`, applies to the complete dataset. For a reference
 date `t`, the target matures on `t + L`. If there is no raw release exactly at
@@ -127,29 +127,62 @@ For daily data, preprocessing retains all seven weekday indicators for both
 reference and report dates. Automatic model construction uses Monday through
 Saturday and omits Sunday from each set as the baseline category.
 
-DelphiRF models each value on the scale `z = log1p(x / a)`, where `x` is the
-value on the original reporting scale and `a` is a positive scaling parameter.
-`value_type = "count"` uses the first value column. `value_type = "fraction"`
-uses one supplied ratio or percentage column as given, or the first two value
-columns as numerator and denominator; their seven-day averages, lags and
-targets are built separately and then combined as
-`x = numerator / max(denominator, numerator, 1)`, which lies between 0 and 1.
-Additional columns are ignored with a warning, and negative values are treated
-as missing.
+### Value types and modeling scale
 
-By default, `a` is the median of the strictly positive values reported up to
-each forecast origin, for each location, so the transformation follows the
-magnitude of the data without using later releases. Set `log1p_scale` to fix
-it; `log1p_scale = 1` gives the standard `log1p(x)` transformation.
+For count data, set `value_type = "count"` and provide one observed-value
+column:
 
-Values and predictions are kept within the range the data can take: never
-negative, and never above the upper limit `upper_bound`. Fractions built from
-numerator and denominator columns are limited to 1 by default; a single value
-column has no limit unless one is given, for example `upper_bound = 100` for
-data reported as percentages. Reported values above the limit are capped at it
-before the transformation, with a warning stating how many were capped, and
-every predicted quantile is capped after the forecasts are transformed back as
-`a * expm1(z)`. Revisions themselves may go up or down.
+```{r, eval=FALSE}
+value_type = "count"
+value_col = "confirmed_case_7d_avg"
+```
+
+For fraction data, set `value_type = "fraction"`. You can provide either one
+precomputed ratio or percentage column, or two columns containing the numerator
+and denominator:
+
+```{r, eval=FALSE}
+value_type = "fraction"
+value_col = "percent_positive"
+
+# Or let DelphiRF construct the fraction:
+value_col = c("positive_tests", "total_tests")
+```
+
+When two columns are supplied, DelphiRF builds features for the numerator and
+denominator separately and then computes
+`x = numerator / max(denominator, numerator, 1)`. The resulting fraction is
+between 0 and 1. A one-column ratio or percentage keeps its original units.
+Extra value columns are ignored with a warning. Negative input values are
+treated as missing.
+
+#### Choosing the transformation scale
+
+The model uses `z = log1p(x / a)`, where `x` is the value on the original
+reporting scale. By default, DelphiRF chooses `a` separately for each location
+and forecast origin using the median positive value available by that origin.
+Future releases are not used. To use a fixed scale instead, set
+`log1p_scale`; for example, `log1p_scale = 1` gives the standard `log1p(x)`
+transformation.
+
+#### Setting the valid value range
+
+Use `upper_bound` when the measure has a known maximum. Two-column fractions
+default to `upper_bound = 1`; a single value column has no upper limit by
+default. For a percentage recorded from 0 to 100, use:
+
+```{r, eval=FALSE}
+upper_bound = 100
+```
+
+For a single value column, values above the limit are capped before targets,
+rolling averages, and lagged features are constructed, and DelphiRF reports
+how many values were affected. For a numerator-denominator pair, the limit is
+applied to the constructed fraction rather than to either component. Predicted
+quantiles are transformed back with `x = a * expm1(z)` and constrained to the
+same range. Predictions are always nonnegative. These limits apply to reported
+and predicted values, not to the revision amount, which may be positive or
+negative.
 
 For example, ma_dph is a count-based dataset containing the 7-day moving average of daily reported COVID-19 confirmed cases in MA.
 ```{r LOAD MA-DPH}

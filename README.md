@@ -100,8 +100,8 @@ structured correctly for modeling. Users are required to specify:
     per-reference-date lookup for revision magnitude features. When
     omitted, DelphiRF builds the lookup internally from each reference
     date’s own first raw report.
--   `log1p_scale`: An optional positive numeric scaling parameter for the `log1p` transformation. By default, the scale is estimated adaptively for each location and forecast origin using strictly positive values available at that origin. Supply a fixed value to override adaptive scaling.
--   `upper_bound`: An optional upper limit for the values, on the original reporting scale. By default the limit is 1 for numerator and denominator columns and there is none for a single value column. Supply a positive number to set it, for example `upper_bound = 100` for data reported as percentages, or `NA` for no limit. See *Value range* below.
+-   `log1p_scale`: Controls the scale of the `log1p` transformation. Leave it as `NULL` to estimate the scale from the data available at each forecast origin, or supply one positive number to use a fixed scale.
+-   `upper_bound`: Sets the largest possible value on the original reporting scale. Two-column fractions default to 1, while a single value column has no upper limit. For percentages recorded from 0 to 100, use `upper_bound = 100`; use `NA` for no limit.
 
 One requested target lag, `L`, applies to the complete dataset. For a
 reference date `t`, the target matures on `t + L`. If there is no raw
@@ -205,7 +205,7 @@ Values and predictions are kept within the range the data can take: they are nev
 upper_bound = 100
 ```
 
-for data reported as percentages. Reported values above the limit are capped at it before the transformation above, with a warning stating how many were capped, so a value outside the possible range does not distort the model. The same limit is applied to every predicted quantile after the forecasts are transformed back, as described below.
+for data reported as percentages. For a single value column, reported values above the limit are capped before targets, rolling averages, and lagged features are constructed, with a warning stating how many were capped. For numerator and denominator columns, the limit is applied to the constructed fraction rather than to either component. The same limit is applied to every predicted quantile after the forecasts are transformed back, as described below.
 
 #### Forecasts on the reporting scale
 

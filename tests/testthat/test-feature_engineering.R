@@ -1014,9 +1014,13 @@ test_that("upper_bound sets the bound of every row, or keeps the structure's def
   bounded <- prep(value_col = "pct", upper_bound = 100)
   expect_identical(bounded[setdiff(names(bounded), "upper_bound")],
                    prep(value_col = "pct")[setdiff(names(bounded), "upper_bound")])
-  for (bad in list(0, -1, "100", c(1, 2), NaN)) {
+  for (bad in list(0, -1, Inf, -Inf, "100", NA_character_, NA_complex_,
+                   as.Date("2024-01-01"), as.Date(NA), c(1, 2), NaN, TRUE)) {
     expect_error(prep(value_col = "pct", upper_bound = bad), "upper_bound must be")
   }
+  expect_true(all(is.na(prep(value_col = "pct", upper_bound = NA)$upper_bound)))
+  expect_true(all(is.na(prep(value_col = "pct", upper_bound = NA_integer_)$upper_bound)))
+  expect_true(all(is.na(prep(value_col = "pct", upper_bound = NA_real_)$upper_bound)))
 })
 
 test_that("values above upper_bound are capped before the log1p transformation", {
@@ -1026,7 +1030,7 @@ test_that("values above upper_bound are capped before the log1p transformation",
                                            ref_lag = 3, lagged_term_list = c(1, 7),
                                            smoothed = TRUE, ...)
   expect_warning(capped <- prep(log1p_scale = 1, upper_bound = 3),
-                 "2 reported value\\(s\\) above upper_bound = 3 were capped")
+                 "2 reported value\\(s\\) above upper_bound = 3 were capped before target")
   free <- prep(log1p_scale = 1)
   expect_equal(capped$value_raw, pmin(free$value_raw, 3))
   expect_equal(capped$value_target, pmin(free$value_target, 3))
@@ -1039,4 +1043,22 @@ test_that("values above upper_bound are capped before the log1p transformation",
   # A bound no value reaches changes nothing but the recorded bound, and warns of nothing.
   expect_no_warning(wide <- prep(log1p_scale = 1, upper_bound = 100))
   expect_identical(wide[setdiff(names(wide), "upper_bound")], free[setdiff(names(free), "upper_bound")])
+})
+
+test_that("single-column bounds are applied before smoothing and lagged features", {
+  raw <- expand.grid(ref_date = as.Date("2024-01-01") + 0:9, lag = 0:2)
+  raw <- raw[order(raw$ref_date, raw$lag), ]
+  raw$pct <- 2
+  raw$pct[raw$ref_date == as.Date("2024-01-06") & raw$lag == 0] <- 100
+  manual <- raw
+  manual$pct <- pmin(manual$pct, 10)
+  prep <- function(data, ...) data_preprocessing(
+    data, "pct", refd_col = "ref_date", lag_col = "lag", ref_lag = 3,
+    lagged_term_list = c(1, 7), smoothed = FALSE, log1p_scale = 1, ...)
+
+  expect_warning(bounded <- prep(raw, upper_bound = 10), "capped before target")
+  expect_no_warning(expected <- prep(manual, upper_bound = 10))
+  expect_identical(bounded, expected)
+  expect_true(all(bounded$value_raw <= 10, na.rm = TRUE))
+  expect_true(all(bounded$value_7dav <= 10, na.rm = TRUE))
 })

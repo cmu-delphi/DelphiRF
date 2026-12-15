@@ -26,10 +26,12 @@
   `upper_bound`. The default `NULL` keeps the bound above (1 for two value
   columns, none for one). A positive number sets the bound of every row, for
   example `upper_bound = 100` for a percentage such as NSSP, and `NA` sets none.
-  Reported values above the bound are capped at it before the log1p
-  transformation (with a warning giving how many), and so are the values the
-  adaptive scale is measured from; every predicted quantile is capped after the
-  inverse transformation.
+  For one value column, reported values above the bound are capped before
+  target and feature construction (with a warning giving how many). For two
+  value columns, the bound applies after numerator and denominator are combined
+  into fractions. The bound is recorded in saved-model contracts and checked
+  for forecast-only data; every predicted quantile is capped after the inverse
+  transformation.
 
 ## Breaking changes
 
