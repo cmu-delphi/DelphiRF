@@ -57,15 +57,14 @@
 #' @template lambda-template
 #' @template gamma-template
 #' @template value_type-template
-#' @template working_scale-template
+#' @template log1p_scale-recorded-template
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
 #'
 #' @return A tibble containing forecasts and, when the completed revision value
-#'   is available, evaluation scores: `wis_working`, the WIS on the model's
-#'   working (log) scale, and `wis_reporting`, the WIS of the reporting-scale
-#'   predictions against the target on the reporting scale. It is empty when
+#'   is available, `wis_reporting`, the WIS of the reporting-scale predictions
+#'   against the target in reported units. It is empty when
 #'   `make_predictions` is `FALSE` or no test row has all its predictors.
 #'   Test rows left out because a predictor is missing are listed, with the
 #'   reason, in the `"dropped_test_rows"` attribute (see
@@ -81,7 +80,7 @@ revision_forecast <- function(train_data, test_data, taus,
                               lambda = 0.1, gamma = 0.1,
                               lp_solver=LP_SOLVER, test_lag_group="",
                               geo="ma", value_type="count",
-                              working_scale,
+                              log1p_scale = NULL,
                               model_save_dir=default_model_save_dir(),
                               indicator="testdata", signal="",
                               geo_level="state", signal_suffix="",
@@ -98,7 +97,8 @@ revision_forecast <- function(train_data, test_data, taus,
 
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
-  working_scale <- check_working_scale(working_scale)
+  log1p_scale <- resolve_log1p_scale(log1p_scale, train_data, test_data)
+  check_forecast_log1p_scales(log1p_scale, train_data, test_data)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
 
   if (!all(c("report_date", "target_date") %in% names(train_data))) {
@@ -125,7 +125,7 @@ revision_forecast <- function(train_data, test_data, taus,
   }
 
   fit_contract <- forecast_fit_contract(train_data, training_end_date, training_days,
-                                        test_lag_group, temporal_resol)
+                                        test_lag_group, temporal_resol, log1p_scale)
 
   if (smoothed_target) {
     response <- "log_value_target_7dav"
@@ -148,7 +148,7 @@ revision_forecast <- function(train_data, test_data, taus,
   }
 
   selected_test <- forecast_test_rows(test_data, params_list, response, offset,
-                                      make_predictions, geo, test_lag_group)
+                                      make_predictions, geo, test_lag_group, log1p_scale)
   test_data <- selected_test$test
 
   # Fit (or load) one model per lambda-gamma combination; predict with each
@@ -170,14 +170,13 @@ revision_forecast <- function(train_data, test_data, taus,
       # and saved, and this group then has no forecasts.
       if (make_predictions && nrow(test_data)) {
         test_data_list <- append(test_data_list, list(
-          get_prediction(test_data, taus, params_list, response, obj,
-                         make_evaluation=TRUE)
+          get_prediction(test_data, taus, params_list, obj)
         ))
       }
     }
   }
 
-  finish_forecast(test_data_list, taus, response, working_scale, selected_test$dropped)
+  finish_forecast(test_data_list, taus, response, log1p_scale, selected_test$dropped)
 }
 
 # Columns a fit and its forecasts read.
@@ -196,7 +195,7 @@ complete_training_rows <- function(train, params_list, response, offset) {
 # rows left out (see incomplete_test_rows()), reported with a message. Without
 # predictions the test rows are returned unchanged and none are left out.
 forecast_test_rows <- function(test, params_list, response, offset, make_predictions,
-                               geo, test_lag_group) {
+                               geo, test_lag_group, log1p_scale = NULL) {
   needed <- unique(c(params_list, offset))
   if (!make_predictions) {
     return(list(test = test, dropped = incomplete_test_rows(test[0, , drop = FALSE], needed)))
@@ -208,7 +207,8 @@ forecast_test_rows <- function(test, params_list, response, offset, make_predict
       nrow(dropped), geo, test_lag_group))
   }
   complete <- stats::complete.cases(test[, unique(c(needed, FIT_BASIC_COLS)), drop = FALSE])
-  test <- test[complete, unique(c(FIT_BASIC_COLS, params_list, response, offset)), drop = FALSE]
+  scale_cols <- intersect(c(if (is.null(log1p_scale)) "log1p_scale", "upper_bound"), names(test))
+  test <- test[complete, unique(c(FIT_BASIC_COLS, params_list, response, offset, scale_cols)), drop = FALSE]
   rownames(test) <- NULL
   list(test = test, dropped = dropped)
 }
@@ -230,11 +230,14 @@ model_cache_path <- function(model_save_dir, indicator, signal, geo_level, signa
 
 # Stack the forecasts of one fit, add the reporting-scale predictions and WIS,
 # and attach the left-out test rows.
-finish_forecast <- function(results, taus, response, working_scale, dropped) {
+finish_forecast <- function(results, taus, response, log1p_scale, dropped) {
   result <- dplyr::bind_rows(results)
   if (nrow(result)) {
-    result <- exponentiate_preds(result, taus, working_scale = working_scale)
-    result <- add_reporting_wis(result, taus, response, working_scale)
+    row_shift <- row_log1p_scale(log1p_scale, result)
+    row_bound <- row_upper_bound(result)
+    result <- exponentiate_preds(result, taus, log1p_scale = row_shift, upper_bound = row_bound)
+    result <- add_reporting_wis(result, taus, response, row_shift, row_bound)
+    result$log1p_scale <- row_shift
   }
   result <- tibble::as_tibble(result)
   attr(result, "dropped_test_rows") <- dropped
@@ -245,12 +248,13 @@ finish_forecast <- function(results, taus, response, working_scale, dropped) {
 # (see get_model()); the response, predictors and data are added there.
 # `train_data` holds the training rows after the cutoff filter.
 forecast_fit_contract <- function(train_data, training_end_date, training_days,
-                                  test_lag_group, temporal_resol) {
+                                  test_lag_group, temporal_resol, log1p_scale = NULL) {
   list(
     training_end_date = as.character(as.Date(training_end_date)),
     training_days = as.numeric(training_days),
     test_lag_group = as.character(test_lag_group),
     temporal_resol = temporal_resol,
+    log1p_scale = recorded_log1p_scales(log1p_scale, train_data),
     target_lag = if ("target_lag" %in% names(train_data)) {
       sort(unique(as.numeric(train_data$target_lag)))
     } else NA_real_,
@@ -377,9 +381,10 @@ validate_training_end_date <- function(training_end_date, default,
 #' neighbouring lags. The folds are not ordered in time: a validation fold can
 #' lie between training rows. The function is intended for hyperparameter
 #' tuning within one training window, not for prospective evaluation.
-#' Candidates are compared by mean `wis_working`, the WIS on the working (log)
-#' scale. If fewer validation rows than requested folds are available, the
-#' number of folds is reduced to the number of eligible rows with a warning.
+#' Candidates are compared by `wis_reporting`, the WIS in reported units,
+#' aggregated over all validation rows or with equal weight per location. If
+#' fewer validation rows than requested folds are available, the number of
+#' folds is reduced to the number of eligible rows with a warning.
 #'
 #' Fold models are tuning by-products: unless `model_save_dir` is given, they
 #' are written to a temporary directory that is removed when the function
@@ -406,6 +411,11 @@ validate_training_end_date <- function(training_end_date, default,
 #'   when `TRUE`, or the unsmoothed target response when `FALSE`.
 #' @param temporal_resol Character; either "daily" or "weekly" resolution.
 #' @param n_folds Integer, number of cross-validation folds.
+#' @param score_aggregation How to aggregate reporting-scale WIS across
+#'   validation rows. `"all_rows"` (default) averages every scored row together.
+#'   `"equal_locations"` first averages within each `geo_value`, then averages
+#'   those location scores so every location has equal weight. With no
+#'   `geo_value` column, the data are treated as one location.
 #' @param genuine_training Logical; if `TRUE`, use only rows whose
 #'   `genuine_event` value is `TRUE` in each cross-validation training fold.
 #' @param genuine_testing Logical; if `TRUE`, use only rows whose
@@ -425,7 +435,7 @@ validate_training_end_date <- function(training_end_date, default,
 #' @template geo-template
 #' @template signal_suffix-template
 #' @template value_type-template
-#' @template working_scale-template
+#' @template log1p_scale-recorded-template
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
@@ -433,7 +443,7 @@ validate_training_end_date <- function(training_end_date, default,
 #' @return A list with `best_lambda`, `best_gamma` and `best_lag_pad`, the
 #'   combination with the lowest mean WIS across folds (all three `NULL` when
 #'   no combination could be scored), and `scores`, a data frame with one row
-#'   per candidate: `lambda`, `gamma`, `lag_pad` and `mean_wis_working`
+#'   per candidate: `lambda`, `gamma`, `lag_pad` and `mean_wis_reporting`
 #'   (`NA` when the candidate could not be scored).
 #'
 #' @importFrom dplyr filter
@@ -450,7 +460,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
                                  lag_pad_candidates = c(0, 1, 2, 3),
                                  lp_solver=LP_SOLVER,
                                  geo="ma", value_type="count",
-                                 working_scale,
+                                 log1p_scale = NULL,
                                  model_save_dir=NULL,
                                  indicator="testdata", signal="",
                                  geo_level="state", signal_suffix="",
@@ -464,11 +474,13 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
                                  revision_offset = TRUE,
                                  extras_penalty = c("fixed", "pivotal"),
                                  extras_c = 1.1,
-                                 extras_clip = NULL) {
+                                 extras_clip = NULL,
+                                 score_aggregation = c("all_rows", "equal_locations")) {
   taus <- normalize_taus(taus)
+  score_aggregation <- match.arg(score_aggregation)
   model_backend <- match.arg(model_backend)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
-  working_scale <- check_working_scale(working_scale)
+  log1p_scale <- resolve_log1p_scale(log1p_scale, df)
   validate_genuine_event_options(df, genuine_training, genuine_testing)
   if (is.null(model_save_dir)) {
     model_save_dir <- tempfile("delphirf-cv-")
@@ -547,7 +559,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
     for (gamma in gamma_candidates) {
       for (lag_pad in lag_pad_candidates){
 
-        scores <- c()
+        scored_rows <- list()
         for (fold in seq_len(effective_n_folds)) {
           validation_data <- validation_pool[folds == fold, , drop = FALSE]
           training_data <- df[
@@ -577,7 +589,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
             temporal_resol = temporal_resol,
             lambda = lambda, gamma = gamma, lp_solver = lp_solver,
             test_lag_group = prefix_for_lag, geo = geo,
-            value_type = value_type, working_scale = working_scale,
+            value_type = value_type, log1p_scale = log1p_scale,
             model_save_dir = model_save_dir,
             indicator = indicator, signal = signal, geo_level = geo_level,
             signal_suffix = signal_suffix,
@@ -590,17 +602,37 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
             extras_clip = extras$clip
           )
 
-          scores <- c(scores, mean(results$wis_working, na.rm=TRUE))
+          if (nrow(results) && "wis_reporting" %in% names(results)) {
+            keep_cols <- intersect(c("wis_reporting", "geo_value"), names(results))
+            scored_rows[[length(scored_rows) + 1L]] <- results[keep_cols]
+          }
         }
 
-        avg_score <- if (length(scores)) {
-          mean(scores, na.rm = TRUE)
+        scored <- dplyr::bind_rows(scored_rows)
+        avg_score <- if (nrow(scored)) {
+          scored <- scored[is.finite(scored$wis_reporting), , drop = FALSE]
+          if (!nrow(scored)) {
+            NA_real_
+          } else if (score_aggregation == "equal_locations" &&
+                     "geo_value" %in% names(scored)) {
+            if (anyNA(scored$geo_value)) {
+              stop("score_aggregation = \"equal_locations\" requires non-missing geo_value.",
+                   call. = FALSE)
+            }
+            location_scores <- vapply(
+              split(scored$wis_reporting, as.character(scored$geo_value), drop = TRUE),
+              mean, numeric(1)
+            )
+            mean(location_scores)
+          } else {
+            mean(scored$wis_reporting)
+          }
         } else {
           NA_real_
         }
         candidate_scores[[length(candidate_scores) + 1L]] <- data.frame(
           lambda = lambda, gamma = gamma, lag_pad = lag_pad,
-          mean_wis_working = if (is.finite(avg_score)) avg_score else NA_real_)
+          mean_wis_reporting = if (is.finite(avg_score)) avg_score else NA_real_)
 
         if (is.na(avg_score)) {
           avg_score <- Inf
@@ -643,10 +675,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #' `temporal_resol` is switched to `"weekly"` with a message.
 #'
 #' Each test lag group is fitted separately on the training rows whose lag is
-#' within `lag_pad` of the group. The default groups,
-#' [TEST_LAG_GROUPS_DAILY] and [TEST_LAG_GROUPS_WEEKLY], cover lags 0-59
-#' (daily) and 0-70 (weekly); for a different target lag, pass
-#' `test_lag_groups` that cover lags `0` to `L - 1`.
+#' within `lag_pad` of the group. By default, every distinct test lag below the
+#' target lag is fitted as its own group. Pass `test_lag_groups` to combine
+#' lags into explicit ranges.
 #'
 #' @param df A data frame from [data_preprocessing()], with `target_date` and
 #'   `report_date` columns.
@@ -697,7 +728,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #' @template lambda-template
 #' @template gamma-template
 #' @template value_type-template
-#' @template working_scale-template
+#' @param log1p_scale Scale `a` of the working-scale transformation
+#'   `z = log1p(x / a)`. `NULL` (default) is adaptive at the forecast origin;
+#'   see [log1p_scale_at_origin()].
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
@@ -721,7 +754,7 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
                      temporal_resol="daily",
                      lp_solver=LP_SOLVER,
                      geo="ma", value_type="count",
-                     working_scale,
+                     log1p_scale = NULL,
                      model_save_dir=default_model_save_dir(),
                      indicator="testdata", signal="",
                      geo_level="state", signal_suffix="",
@@ -742,7 +775,9 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
   testing_start_date <- as.Date(testing_start_date)
   model_backend <- match.arg(model_backend)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
-  working_scale <- check_working_scale(working_scale)
+  scale <- log1p_scale_at_origin(log1p_scale, testing_start_date, list(df))
+  log1p_scale <- scale$log1p_scale
+  df <- scale$frames[[1]]
   validate_genuine_event_options(df, genuine_training, genuine_testing)
 
   effective_training_end_date <- validate_training_end_date(
@@ -811,7 +846,7 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
       temporal_resol = temporal_resol,
       lambda = l, gamma = g, lp_solver = lp_solver,
       test_lag_group = test_lag_group, geo = geo, value_type = value_type,
-      working_scale = working_scale,
+      log1p_scale = log1p_scale,
       model_save_dir = model_save_dir, indicator = indicator, signal = signal,
       geo_level = geo_level, signal_suffix = signal_suffix,
       training_end_date = as.character(effective_training_end_date),

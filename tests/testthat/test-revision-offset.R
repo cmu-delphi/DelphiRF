@@ -29,7 +29,7 @@ offset_fixture <- function() {
 run_offset_fixture <- function(fixture, ...) {
   revision_forecast_multi(
     train_data = fixture$train, test_data = fixture$test, specs = fixture$specs,
-    taus = 0.5, smoothed_target = FALSE, working_scale = "log_value",
+    taus = 0.5, smoothed_target = FALSE, log1p_scale = 1,
     training_end_date = as.Date("2023-01-31"), training_days = 30,
     lambda = 0, gamma = 0, save_models = "none", ...)[[1L]]
 }

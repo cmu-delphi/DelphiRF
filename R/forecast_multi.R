@@ -47,7 +47,7 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
                                     lambda = 0.1, gamma = 0.1,
                                     lp_solver = LP_SOLVER,
                                     value_type = "count",
-                                    working_scale,
+                                    log1p_scale = NULL,
                                     model_save_dir = default_model_save_dir(),
                                     indicator = "testdata", signal = "",
                                     geo_level = "state", signal_suffix = "",
@@ -68,7 +68,8 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
   model_backend <- match.arg(model_backend)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   save_models <- match.arg(save_models)
-  working_scale <- check_working_scale(working_scale)
+  log1p_scale <- resolve_log1p_scale(log1p_scale, train_data, test_data)
+  check_forecast_log1p_scales(log1p_scale, train_data, test_data)
   if (!is.list(specs)) stop("specs must be a list of specs.")
   train_data <- as.data.frame(train_data)
   test_data <- as.data.frame(test_data)
@@ -129,11 +130,12 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     # Only the columns the fit reads (model columns, and those of the fitting
     # contract); values are the same as subsetting every column.
     train <- train_data[rows, intersect(names(train_data), unique(c(
-      FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset, contract_cols))),
+      FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset, contract_cols,
+      if (is.null(log1p_scale)) "log1p_scale"))),
       drop = FALSE]
     rownames(train) <- NULL
     fit_contract <- forecast_fit_contract(train, end_date, training_days,
-                                          test_lag_group, temporal_resol)
+                                          test_lag_group, temporal_resol, log1p_scale)
 
     train <- complete_training_rows(train, params_list, response, offset)
     if (!nrow(train)) {
@@ -144,10 +146,12 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     }
 
     test <- test_data[as.integer(spec$test_rows), intersect(names(test_data), unique(c(
-      "geo_value", FIT_BASIC_COLS, params_list, response, offset))), drop = FALSE]
+      "geo_value", FIT_BASIC_COLS, params_list, response, offset,
+      intersect(c(if (is.null(log1p_scale)) "log1p_scale", "upper_bound"), names(test_data))))),
+      drop = FALSE]
     rownames(test) <- NULL
     selected_test <- forecast_test_rows(test, params_list, response, offset, spec_predict,
-                                        geo, test_lag_group)
+                                        geo, test_lag_group, log1p_scale)
     test <- selected_test$test
 
     results <- list()
@@ -178,11 +182,11 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
         }
         if (spec_predict && nrow(test)) {
           results[[length(results) + 1L]] <- get_prediction(
-            test, spec_taus, params_list, response, obj, make_evaluation = TRUE)
+            test, spec_taus, params_list, obj)
         }
       }
     }
-    list(result = finish_forecast(results, spec_taus, response, working_scale,
+    list(result = finish_forecast(results, spec_taus, response, log1p_scale,
                                   selected_test$dropped),
          bundled = bundled)
   }
@@ -195,6 +199,8 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
   } else {
     lapply(specs, run_one)
   }
+  # A failed spec returns its error condition in its own position, so the
+  # caller can record that fit as failed and keep every other spec's forecasts.
   # A worker that dies (rather than raising an R error) returns a try-error.
   out <- lapply(fitted, function(x) {
     if (inherits(x, "try-error")) simpleError(as.character(x)) else x$result

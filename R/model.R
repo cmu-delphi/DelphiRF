@@ -56,23 +56,19 @@ rearrange_quantile_predictions <- function(predictions) {
   t(apply(predictions, 1L, sort, na.last = TRUE))
 }
 
-#' Generate and optionally evaluate predictions from a fitted model
+#' Generate predictions from a fitted model
 #'
-#' @param test_data Data frame containing model predictors and, when evaluated,
-#'   the response column.
+#' @param test_data Data frame containing model predictors.
 #' @param taus Numeric vector of quantile levels. Duplicate levels are removed
 #'   while preserving first-occurrence order.
 #' @param covariates Character vector naming predictor columns.
-#' @param response Character scalar naming the response column.
 #' @param obj A fitted model object supporting [stats::predict()].
-#' @param make_evaluation Logical; when `TRUE`, add `wis_working`, the WIS on
-#'   the model's working (log) scale.
 #' @return A tibble containing the input prediction rows, fitted quantiles,
-#'   model metadata, and optionally `wis_working`.
+#'   and model metadata. Reporting-scale evaluation is added by the forecasting
+#'   functions after predictions are transformed back to reported units.
 #' @importFrom stats predict coef
 #' @export
-get_prediction <- function(test_data, taus, covariates, response, obj,
-                           make_evaluation = TRUE) {
+get_prediction <- function(test_data, taus, covariates, obj) {
   taus <- normalize_taus(taus)
   # Ensure model object exists before prediction
   if (is.null(obj)) {
@@ -101,15 +97,6 @@ get_prediction <- function(test_data, taus, covariates, response, obj,
     y_hat_all[, tau_order] <- ordered_predictions
   }
   test_data[paste0("predicted_tau", as.character(taus))] = y_hat_all
-
-  # Perform evaluation if requested
-  if (make_evaluation) {
-    if (!(response %in% colnames(test_data))) {
-      stop("Cannot evaluate predictions: response column '", response,
-           "' is missing from test_data.")
-    }
-    test_data <- evaluate(test_data, taus, response = response, column = "wis_working")
-  }
 
   # Add metadata columns to test data
   test_data$gamma <- attr(obj, "gamma")
@@ -168,38 +155,201 @@ evaluate <- function(test_data, taus, response, column = "wis") {
   test_data
 }
 
-# Return working-scale values to the reporting scale.
-to_reporting_scale <- function(x, working_scale) {
-  if (working_scale == "log_value") exp(x) - 1 else exp(x)
+# Scale `a` of the working-scale transformation z = log1p(x / a), where x is
+# the single value column as given, or num / max(denom, num, 1).
+# `allow_null`: NULL requests the adaptive default and is returned as is.
+check_log1p_scale <- function(log1p_scale, allow_null = FALSE) {
+  if (allow_null && is.null(log1p_scale)) return(NULL)
+  if (!is.numeric(log1p_scale) || length(log1p_scale) != 1L || !is.finite(log1p_scale) ||
+      log1p_scale <= 0) {
+    stop("log1p_scale must be one positive number", if (allow_null) " or NULL (adaptive)",
+         ": values are modelled as log1p(x / log1p_scale).", call. = FALSE)
+  }
+  as.numeric(log1p_scale)
+}
+
+#' Adaptive scale of the working-scale transformation
+#'
+#' The default `log1p_scale`: the median of the finite, positive values of `x`,
+#' so that `log1p(x / a)` is measured relative to the series' typical level.
+#'
+#' @param x Numeric vector on the reporting scale: the single value column as
+#'   given, or a two-column fraction.
+#' @return One positive number: the median of `x[is.finite(x) & x > 0]`, or
+#'   `1` when `x` has no positive value.
+#' @export
+adaptive_log1p_scale <- function(x) {
+  x <- as.numeric(x)
+  x <- x[is.finite(x) & x > 0]
+  if (!length(x)) return(1)
+  stats::median(x)
+}
+
+#' Set the working scale of prepared data at a forecast origin
+#'
+#' Prepared data carry the scale [data_preprocessing()] chose from every
+#' release it was given. At a forecast origin, the adaptive scale must use
+#' only the releases reported by then. This function re-transforms prepared
+#' frames with that scale, as [delphirf_nowcast_preprocessed()] does, so a
+#' caller that fits [revision_forecast()] itself can do the same before
+#' computing observation weights.
+#'
+#' @param log1p_scale `NULL` for the adaptive scale, [adaptive_log1p_scale()] of
+#'   `value_raw` over the genuine releases (`genuine_event`) reported on or
+#'   before `origin` in all `frames`; or a positive number.
+#' @param origin Forecast origin (a date).
+#' @param frames List of prepared data frames.
+#' @return A list with `log1p_scale`, the scale, and `frames`, the frames with
+#'   their log columns and `log1p_scale` column recomputed (see
+#'   [add_log_transformed()]). Frames without the `value_raw`, `genuine_event`
+#'   and `report_date` columns are returned unchanged, with the scale they
+#'   record (or `1`).
+#' @export
+log1p_scale_at_origin <- function(log1p_scale, origin, frames) {
+  log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
+  has_values <- vapply(frames, function(frame) {
+    all(c("value_raw", "genuine_event", "report_date") %in% names(frame))
+  }, logical(1))
+  if (!length(frames) || !all(has_values)) {
+    return(list(log1p_scale = do.call(resolve_log1p_scale, c(list(log1p_scale), frames)),
+                frames = frames))
+  }
+  if (is.null(log1p_scale)) {
+    log1p_scale <- adaptive_log1p_scale(unlist(lapply(frames, function(frame) {
+      released <- frame$report_date <= as.Date(origin) &
+        !is.na(frame$genuine_event) & frame$genuine_event
+      frame$value_raw[!is.na(released) & released]
+    })))
+  }
+  frames <- lapply(frames, function(frame) {
+    recorded <- if ("log1p_scale" %in% names(frame)) unique(frame$log1p_scale) else NULL
+    if (length(recorded) == 1L && isTRUE(all.equal(recorded, log1p_scale))) return(frame)
+    out <- add_log_transformed(frame, log1p_scale = log1p_scale)
+    if (tibble::is_tibble(frame)) tibble::as_tibble(out) else out
+  })
+  list(log1p_scale = log1p_scale, frames = frames)
+}
+
+# Check a requested scale against the `log1p_scale` column of prepared frames.
+# NULL is returned as is: the scale is then read row by row (row_log1p_scale()),
+# so data pooled across locations, each on its own scale, can be fitted
+# together. A number must match every recorded value.
+resolve_log1p_scale <- function(log1p_scale, ...) {
+  log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
+  recorded <- unique(unlist(lapply(list(...), function(frame) {
+    if ("log1p_scale" %in% names(frame)) unique(as.numeric(frame$log1p_scale)) else NULL
+  })))
+  recorded <- recorded[!is.na(recorded)]
+  if (any(!is.finite(recorded) | recorded <= 0)) {
+    stop("The data's log1p_scale column must hold positive numbers.", call. = FALSE)
+  }
+  if (is.null(log1p_scale)) return(NULL)
+  if (length(recorded) && !isTRUE(all.equal(recorded, rep(log1p_scale, length(recorded))))) {
+    stop("log1p_scale = ", signif(log1p_scale, 6), " differs from the log1p_scale the data ",
+         "were transformed with (", signif(recorded, 6), "). Re-transform them with ",
+         "add_log_transformed() first.", call. = FALSE)
+  }
+  log1p_scale
+}
+
+# The scale of each row of `data`: the resolved number, else the row's
+# `log1p_scale` column, else 1 (log1p(x)).
+row_log1p_scale <- function(log1p_scale, data) {
+  if (!is.null(log1p_scale)) return(rep(log1p_scale, nrow(data)))
+  if ("log1p_scale" %in% names(data)) return(as.numeric(data$log1p_scale))
+  rep(1, nrow(data))
+}
+
+# The scales represented by a prepared frame, for model contracts and
+# forecast-only compatibility checks.
+recorded_log1p_scales <- function(log1p_scale, data) {
+  sort(unique(row_log1p_scale(log1p_scale, data)))
+}
+
+# Each location must be forecast on the scale its training rows were transformed
+# with: a test row on another scale (for example forecast-only data prepared
+# with a later adaptive scale) would be read on the wrong scale. A location
+# with test rows but no training rows (a pooled fit serving a new location) may
+# have any scale, as each row is returned on its own scale. Frames without a
+# geo_value column are one series: every test scale must be a training scale.
+check_forecast_log1p_scales <- function(log1p_scale, train_data, test_data) {
+  if (!is.null(log1p_scale) || !nrow(train_data) || !nrow(test_data)) return(invisible(NULL))
+  train_shift <- row_log1p_scale(NULL, train_data)
+  test_shift <- row_log1p_scale(NULL, test_data)
+  if ("geo_value" %in% names(train_data) && "geo_value" %in% names(test_data)) {
+    # Location and exact scale (all 17 significant digits) of each row.
+    key <- function(geo, shift) paste(as.character(geo), sprintf("%.17g", shift), sep = "\r")
+    train_key <- key(train_data$geo_value, train_shift)
+    test_geo <- as.character(test_data$geo_value)
+    known <- test_geo %in% as.character(train_data$geo_value)
+    test_key <- key(test_geo, test_shift)
+    bad <- known & !test_key %in% train_key
+  } else {
+    bad <- !test_shift %in% train_shift
+  }
+  if (any(bad)) {
+    stop("The test data's log1p_scale was not used to transform this model's training data. ",
+         "Use the saved fit_contract$log1p_scale when preprocessing forecast-only data, ",
+         "or refit the model for the new adaptive scale.", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+# One scale, or one per row of an `n`-row frame.
+check_row_log1p_scale <- function(log1p_scale, n) {
+  if (length(log1p_scale) == n && length(log1p_scale) != 1L) {
+    log1p_scale <- as.numeric(log1p_scale)
+    if (any(!is.finite(log1p_scale) | log1p_scale <= 0)) {
+      stop("log1p_scale must hold positive numbers.", call. = FALSE)
+    }
+    return(log1p_scale)
+  }
+  check_log1p_scale(log1p_scale)
+}
+
+# Upper bound of reporting-scale values: one number or one per row of an
+# `n`-row frame; NA means none.
+check_upper_bound <- function(upper_bound, n) {
+  upper_bound <- as.numeric(upper_bound)
+  if (!length(upper_bound) %in% c(1L, n) || any(upper_bound <= 0, na.rm = TRUE)) {
+    stop("upper_bound must be NA (no bound) or a positive number, one or one per row.",
+         call. = FALSE)
+  }
+  upper_bound
+}
+
+# The upper bound of each row of `data`: its `upper_bound` column, which
+# data_preprocessing() writes (1 for a two-column fraction, NA for one value
+# column), else none.
+row_upper_bound <- function(data) {
+  if ("upper_bound" %in% names(data)) as.numeric(data$upper_bound) else rep(NA_real_, nrow(data))
+}
+
+# Return working-scale values z to the reporting scale: a * expm1(z), never
+# negative, and at most `upper_bound` where it is set.
+to_reporting_scale <- function(x, log1p_scale, upper_bound = NA_real_) {
+  x <- pmax(log1p_scale * expm1(x), 0)
+  upper_bound <- rep_len(as.numeric(upper_bound), length(x))
+  bounded <- !is.na(upper_bound)
+  x[bounded] <- pmin(x[bounded], upper_bound[bounded])
+  x
 }
 
 # Add `wis_reporting`: the WIS of the reporting-scale predictions against the
 # target on the reporting scale. Expects exponentiate_preds() to have run.
-add_reporting_wis <- function(test_data, taus, response, working_scale) {
+add_reporting_wis <- function(test_data, taus, response, log1p_scale, upper_bound = NA_real_) {
   if (!response %in% names(test_data)) return(test_data)
-  truth <- to_reporting_scale(test_data[[response]], working_scale)
+  truth <- to_reporting_scale(test_data[[response]], log1p_scale, upper_bound)
   test_data$wis_reporting <- interval_scores(
     test_data[paste0("predicted_tau", taus)], truth, taus)
   test_data
 }
 
-# Working scales produced by data_preprocessing(). The user names one
-# explicitly; there is no default because the inverse transformation differs.
-WORKING_SCALES <- c("log_value", "log_ratio")
-
-check_working_scale <- function(working_scale) {
-  if (!is.character(working_scale) || length(working_scale) != 1L ||
-      !working_scale %in% WORKING_SCALES) {
-    stop("working_scale must be \"log_value\" (one value column, modelled as ",
-         "log(value + 1)) or \"log_ratio\" (numerator and denominator columns, ",
-         "modelled as log(numerator + 1) - log(denominator + 1)).")
-  }
-  working_scale
-}
-
-#' Un-log predicted values
+#' Return predicted values to the reporting scale
 #'
-#' Inverts the response transformation used during preprocessing. Unsuffixed
+#' Inverts the response transformation `z = log1p(x / log1p_scale)` used during
+#' preprocessing: predictions become `log1p_scale * expm1(z)`, never negative,
+#' and at most `upper_bound` where one is given. Unsuffixed
 #' `predicted_tau*` columns are returned on the reporting scale, while exact
 #' model-scale values are retained in paired `predicted_tau*_working` columns.
 #'
@@ -207,14 +357,21 @@ check_working_scale <- function(working_scale) {
 #'    each requested quantile. Each row represents an update with certain
 #'    (reference_date, report_date, location) combination.
 #' @template taus-template
-#' @template working_scale-template
+#' @param log1p_scale Positive scale `a` of the working-scale transformation
+#'   `z = log1p(x / a)` (default `1`): one number, or one per row of
+#'   `test_data`.
+#' @param upper_bound Upper bound of the reporting-scale predictions: `NA`
+#'   (default, none), or a positive number, one or one per row. The forecasting
+#'   functions use the `upper_bound` column of [data_preprocessing()]: `1` for a
+#'   two-column fraction, `NA` for a single value column.
 #' @return `test_data` with `predicted_tau*` on the reporting scale and the
 #'   model-scale values in `predicted_tau*_working`.
 #'
 #' @export
-exponentiate_preds <- function(test_data, taus, working_scale) {
+exponentiate_preds <- function(test_data, taus, log1p_scale = 1, upper_bound = NA_real_) {
   taus <- normalize_taus(taus)
-  working_scale <- check_working_scale(working_scale)
+  log1p_scale <- check_row_log1p_scale(log1p_scale, nrow(test_data))
+  upper_bound <- check_upper_bound(upper_bound, nrow(test_data))
   pred_cols <- paste0("predicted_tau", taus)
   missing <- setdiff(pred_cols, names(test_data))
   if (length(missing)) {
@@ -222,8 +379,9 @@ exponentiate_preds <- function(test_data, taus, working_scale) {
   }
   working <- test_data[, pred_cols, drop = FALSE]
   names(working) <- paste0(pred_cols, "_working")
-  test_data[pred_cols] <- to_reporting_scale(test_data[, pred_cols, drop = FALSE],
-                                             working_scale)
+  test_data[pred_cols] <- lapply(test_data[pred_cols], function(column) {
+    to_reporting_scale(as.numeric(column), log1p_scale, upper_bound)
+  })
   test_data[names(working)] <- working
   return(test_data)
 }
@@ -231,7 +389,7 @@ exponentiate_preds <- function(test_data, taus, working_scale) {
 # Version of the feature construction a cached model depends on. Increase it
 # whenever data_preprocessing() or create_params_list() changes what a
 # predictor column means, so models fitted under the old meaning are rejected.
-FEATURE_SCHEMA_VERSION <- 2L
+FEATURE_SCHEMA_VERSION <- 3L
 
 # Response used in the fit. With an offset column Z, the model is fitted to the
 # remaining revision R = response - Z, so Z enters with its coefficient fixed

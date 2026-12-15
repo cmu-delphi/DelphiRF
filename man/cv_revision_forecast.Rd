@@ -18,7 +18,7 @@ cv_revision_forecast(
   lp_solver = LP_SOLVER,
   geo = "ma",
   value_type = "count",
-  working_scale,
+  log1p_scale = NULL,
   model_save_dir = NULL,
   indicator = "testdata",
   signal = "",
@@ -34,7 +34,8 @@ cv_revision_forecast(
   revision_offset = TRUE,
   extras_penalty = c("fixed", "pivotal"),
   extras_c = 1.1,
-  extras_clip = NULL
+  extras_clip = NULL,
+  score_aggregation = c("all_rows", "equal_locations")
 )
 }
 \arguments{
@@ -74,16 +75,13 @@ backend.}
 
 \item{geo}{Location label. Used only in the model cache file name.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}. In the forecasting
-functions it is used only in the model cache folder name; \code{working_scale}
-sets how predictions are transformed back.}
+\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract
+used by \code{data_preprocessing()}; it also labels the model cache folder.}
 
-\item{working_scale}{Required; there is no default. The scale the model
-is fitted on, which sets how predictions are returned to the reporting
-scale: \code{"log_value"} when preprocessing received one value column (a count
-or a directly supplied rate), modelled as \code{log(value + 1)}; \code{"log_ratio"}
-when it received numerator and denominator columns, modelled as
-\code{log(numerator + 1) - log(denominator + 1)}.}
+\item{log1p_scale}{Positive scale \code{a} of the transformation
+\code{log1p(x / a)}. \code{NULL} reads the scale recorded in prepared rows
+(or uses 1 for legacy prepared data). A supplied value must match the scale
+used to transform the data. Predictions are returned as \code{a * expm1(z)}.}
 
 \item{model_save_dir}{Directory for the fold models. \code{NULL} (default) uses
 a temporary directory removed on exit.}
@@ -111,6 +109,12 @@ window. Functions receiving an unfiltered dataset apply this window;
 model cache filenames.}
 
 \item{n_folds}{Integer, number of cross-validation folds.}
+
+\item{score_aggregation}{How to aggregate reporting-scale WIS across
+validation rows. \code{"all_rows"} (default) averages every scored row together.
+\code{"equal_locations"} first averages within each \code{geo_value}, then averages
+those location scores so every location has equal weight. With no
+\code{geo_value} column, the data are treated as one location.}
 
 \item{genuine_training}{Logical; if \code{TRUE}, use only rows whose
 \code{genuine_event} value is \code{TRUE} in each cross-validation training fold.}
@@ -150,7 +154,7 @@ model, so a cached model clips the same way when it is reused.}
 A list with \code{best_lambda}, \code{best_gamma} and \code{best_lag_pad}, the
 combination with the lowest mean WIS across folds (all three \code{NULL} when
 no combination could be scored), and \code{scores}, a data frame with one row
-per candidate: \code{lambda}, \code{gamma}, \code{lag_pad} and \code{mean_wis_working}
+per candidate: \code{lambda}, \code{gamma}, \code{lag_pad} and \code{mean_wis_reporting}
 (\code{NA} when the candidate could not be scored).
 }
 \description{
@@ -170,9 +174,10 @@ and so on). Training retains the full date-filtered data so \code{lag_pad} can a
 neighbouring lags. The folds are not ordered in time: a validation fold can
 lie between training rows. The function is intended for hyperparameter
 tuning within one training window, not for prospective evaluation.
-Candidates are compared by mean \code{wis_working}, the WIS on the working (log)
-scale. If fewer validation rows than requested folds are available, the
-number of folds is reduced to the number of eligible rows with a warning.
+Candidates are compared by \code{wis_reporting}, the WIS in reported units,
+aggregated over all validation rows or with equal weight per location. If
+fewer validation rows than requested folds are available, the number of
+folds is reduced to the number of eligible rows with a warning.
 
 Fold models are tuning by-products: unless \code{model_save_dir} is given, they
 are written to a temporary directory that is removed when the function

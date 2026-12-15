@@ -57,9 +57,10 @@ model cache filenames.}
 
 \item{geo}{Location label. Used only in the model cache file name.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}. In the forecasting
-functions it is used only in the model cache folder name; \code{working_scale}
-sets how predictions are transformed back.}
+\item{value_type}{A label (for example \code{"count"} or \code{"fraction"}) used only
+in the model cache folder name. It does not change the model or how
+predictions are returned: that follows the input structure recorded by
+\code{\link[=data_preprocessing]{data_preprocessing()}} (see its \code{upper_bound} column).}
 
 \item{test_lag_group}{Label of the test lag group: one lag, such as
 \code{"3"}, or a range, such as \code{"15-21"}. It is used in the model cache file

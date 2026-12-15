@@ -18,11 +18,18 @@ alter_releases <- function(archive, cutoff, on_cutoff = FALSE) {
   archive
 }
 
+# `log1p_scale = NULL` is the adaptive scale, which data_preprocessing() takes
+# from the whole archive; delphirf_nowcast_preprocessed() resets it at the
+# origin. Tests of functions that use the prepared scale as given fix it.
+prepare <- function(archive, ref_lag, weekly = FALSE, log1p_scale = NULL) {
+  data_preprocessing(archive, "value", "ref", "lag", ref_lag,
+                     temporal_resol = if (weekly) "weekly" else "daily",
+                     smoothed = weekly, log1p_scale = log1p_scale)
+}
 
 run_delphirf <- function(df, origin, cache, weekly = FALSE) {
   result <- suppressMessages(delphirf_nowcast_preprocessed(
-    df, testing_start_date = origin, working_scale = "log_value",
-    temporal_resol = if (weekly) "weekly" else "daily",
+    df, testing_start_date = origin, temporal_resol = if (weekly) "weekly" else "daily",
     training_days = if (weekly) 364 else 60, taus = c(0.1, 0.5, 0.9),
     model_save_dir = cache
   ))
@@ -31,7 +38,7 @@ run_delphirf <- function(df, origin, cache, weekly = FALSE) {
     issued = result %>%
       dplyr::filter(report_date == origin) %>%
       dplyr::arrange(lag, reference_date) %>%
-      dplyr::select(reference_date, lag, dplyr::starts_with("predicted_tau")) %>%
+      dplyr::select(reference_date, lag, log1p_scale, dplyr::starts_with("predicted_tau")) %>%
       as.data.frame()
   )
 }
@@ -42,8 +49,8 @@ target_columns <- c("value_target", "value_target_7dav", "log_value_target",
 test_that("features of releases known at the origin ignore later releases", {
   archive <- make_archive()
   origin <- as.Date("2023-03-28")
-  original <- prepare(archive, 10)
-  altered <- prepare(alter_releases(archive, origin), 10)
+  original <- prepare(archive, 10, log1p_scale = 1)
+  altered <- prepare(alter_releases(archive, origin), 10, log1p_scale = 1)
   keep <- function(df) {
     df <- as.data.frame(df)
     df <- df[df$report_date <= origin, setdiff(names(df), target_columns)]
@@ -109,11 +116,10 @@ test_that("cross-validation given the whole archive uses only data known at its 
   archive <- make_archive()
   end <- as.Date("2023-03-28")
   tune <- function(archive, cache) {
-    df <- prepare(archive, 10)
+    df <- prepare(archive, 10, log1p_scale = 1)
     df <- add_weights_related(df, create_weight_anchors(df, end))
     tuned <- suppressMessages(cv_revision_forecast(
-      df, test_lag = 3, taus = c(0.1, 0.5, 0.9), working_scale = "log_value",
-      lambda_candidates = 0.1, gamma_candidates = c(0.1, 1), lag_pad_candidates = 1,
+      df, test_lag = 3, taus = c(0.1, 0.5, 0.9), lambda_candidates = 0.1, gamma_candidates = c(0.1, 1), lag_pad_candidates = 1,
       n_folds = 2, training_end_date = end, training_days = 60, model_save_dir = cache
     ))
     list(models = sort(basename(list.files(cache, pattern = "[.]rds$", recursive = TRUE))),
@@ -123,7 +129,7 @@ test_that("cross-validation given the whole archive uses only data known at its 
   on.exit(unlink(c(cache_a, cache_b), recursive = TRUE))
   original <- tune(archive, cache_a)
   expect_gt(length(original$models), 0)
-  expect_true(all(is.finite(original$scores$mean_wis_working)))
+  expect_true(all(is.finite(original$scores$mean_wis_reporting)))
   altered <- tune(alter_releases(archive, end), cache_b)
   # The fold models and the validation scores that choose the hyperparameters.
   expect_identical(altered$models, original$models)
@@ -134,13 +140,12 @@ test_that("revision_forecast given the whole archive uses only data known at its
   archive <- make_archive()
   end <- as.Date("2023-03-28")
   forecast_at_end <- function(archive, cache) {
-    df <- prepare(archive, 10)
+    df <- prepare(archive, 10, log1p_scale = 1)
     df <- add_weights_related(df, create_weight_anchors(df, end))
     train <- df[df$lag == 3, ]   # every release at lag 3, including later ones
     issued <- df[df$lag == 3 & df$report_date == end, ]
     result <- revision_forecast(
-      train, issued, taus = c(0.1, 0.5, 0.9), working_scale = "log_value",
-      params_list = c("log_value_7dav", "log_value_7dav_lag7"),
+      train, issued, taus = c(0.1, 0.5, 0.9), params_list = c("log_value_7dav", "log_value_7dav_lag7"),
       training_end_date = as.character(end), training_days = 60,
       test_lag_group = "3", model_save_dir = cache
     )
@@ -159,7 +164,7 @@ test_that("weights at an origin ignore later releases", {
   archive <- make_archive()
   origin <- as.Date("2023-03-28")
   weights_at <- function(archive) {
-    df <- prepare(archive, 10)
+    df <- prepare(archive, 10, log1p_scale = 1)
     train <- df[df$report_date <= origin & df$target_date <= origin &
                   df$target_date > origin - 60, ]
     weighted <- add_weights_related(train, create_weight_anchors(df, origin))
@@ -167,4 +172,29 @@ test_that("weights at an origin ignore later releases", {
     observation_weights(weighted, gamma = 1)
   }
   expect_identical(weights_at(alter_releases(archive, origin)), weights_at(archive))
+})
+
+test_that("the adaptive scale is set at the origin from the releases known by then", {
+  archive <- make_archive()
+  origin <- as.Date("2023-03-28")
+  scale_at <- function(archive) {
+    df <- prepare(archive, 10)
+    log1p_scale_at_origin(NULL, origin, list(df))
+  }
+  original <- scale_at(archive)
+  altered <- scale_at(alter_releases(archive, origin))
+  # The whole-archive scales differ, the scales at the origin do not.
+  expect_false(identical(unique(prepare(archive, 10)$log1p_scale),
+                         unique(prepare(alter_releases(archive, origin), 10)$log1p_scale)))
+  expect_identical(altered$log1p_scale, original$log1p_scale)
+  known <- function(df) {
+    df <- as.data.frame(df)
+    df <- df[df$report_date <= origin, setdiff(names(df), target_columns)]
+    df[order(df$reference_date, df$report_date), ]
+  }
+  expect_identical(known(altered$frames[[1]]), known(original$frames[[1]]))
+  # It is the median positive genuine release reported by the origin.
+  df <- prepare(archive, 10)
+  released <- df$value_raw[df$report_date <= origin & df$genuine_event]
+  expect_equal(original$log1p_scale, median(released[released > 0]))
 })

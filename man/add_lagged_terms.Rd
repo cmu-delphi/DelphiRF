@@ -12,7 +12,8 @@ add_lagged_terms(
   lagged_term_list = 1:7,
   temporal_resol = "weekly",
   start_lag = NULL,
-  grid_max_lag = NULL
+  grid_max_lag = NULL,
+  log1p_scale = 1
 )
 }
 \arguments{
@@ -44,6 +45,13 @@ grid with every daily reference date. A date inside the grid (on or after
 the first reference date, lag + \code{k} <= \code{grid_max_lag}) that is not listed
 was a zero-filled grid row there and gives \code{0}; outside the grid the term
 is \code{NA}, as the row shift gave.}
+
+\item{log1p_scale}{Positive scale \code{a} of the working-scale transformation
+\code{z = log1p(x / a)} (default \code{1}, giving \code{log1p(x)}). \code{x} is the single
+value column as given (a count, proportion or percentage alike), or
+\code{numerator / max(denominator, numerator, 1)} for numerator and denominator
+columns. Predictions are returned as \code{a * expm1(z)}, never negative and,
+for a two-column fraction, at most 1.}
 }
 \value{
 A modified data frame with additional lagged columns.
@@ -55,8 +63,9 @@ user-defined time steps and temporal resolution (daily or weekly).
 \details{
 \itemize{
 \item The revision magnitude for lag \code{k} is
-\code{log(value_lagk + 1) - log(value_start_lagk + 1)}, where the start value is
-the value of the source episode at its corresponding \code{start_lag}.
+\code{log1p(value_lagk / a) - log1p(value_start_lagk / a)}, with \code{a = log1p_scale},
+where the start value is the value of the source episode at its
+corresponding \code{start_lag}.
 \item If \code{temporal_resol = "weekly"}, lag values are divided by 7 to match weekly steps.
 \item If \code{temporal_resol = "daily"}, lag values are applied directly.
 \item The function groups data by \code{report_date}, sorts it by \code{refd_col}, and applies lags.

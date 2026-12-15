@@ -162,8 +162,9 @@ usable_raw_reports <- function(df, value_col, refd_col, lag_col, temporal_resol)
 #'
 #' @details
 #' - The revision magnitude for lag `k` is
-#'   `log(value_lagk + 1) - log(value_start_lagk + 1)`, where the start value is
-#'   the value of the source episode at its corresponding `start_lag`.
+#'   `log1p(value_lagk / a) - log1p(value_start_lagk / a)`, with `a = log1p_scale`,
+#'   where the start value is the value of the source episode at its
+#'   corresponding `start_lag`.
 #' - If `temporal_resol = "weekly"`, lag values are divided by 7 to match weekly steps.
 #' - If `temporal_resol = "daily"`, lag values are applied directly.
 #' - The function groups data by `report_date`, sorts it by `refd_col`, and applies lags.
@@ -179,6 +180,7 @@ usable_raw_reports <- function(df, value_col, refd_col, lag_col, temporal_resol)
 #'   the first reference date, lag + `k` <= `grid_max_lag`) that is not listed
 #'   was a zero-filled grid row there and gives `0`; outside the grid the term
 #'   is `NA`, as the row shift gave.
+#' @template log1p_scale-template
 #'
 #' @return A modified data frame with additional lagged columns.
 #'
@@ -186,8 +188,9 @@ usable_raw_reports <- function(df, value_col, refd_col, lag_col, temporal_resol)
 #' @importFrom rlang sym
 #' @export
 add_lagged_terms <- function(df, value_col, refd_col, lag_col, lagged_term_list=1:7, temporal_resol = "weekly",
-                             start_lag = NULL, grid_max_lag = NULL) {
+                             start_lag = NULL, grid_max_lag = NULL, log1p_scale = 1) {
   check_lagged_term_list(lagged_term_list, temporal_resol)
+  log1p_scale <- check_log1p_scale(log1p_scale)
 
   # Set time step based on resolution
   timestep <- resolution_spec(temporal_resol)$step
@@ -258,7 +261,8 @@ add_lagged_terms <- function(df, value_col, refd_col, lag_col, lagged_term_list=
     # Compute log difference, ensuring safety in calculations
     start_col <- paste0(value_col, "_start_lag", lag)
     current_col <- paste0(value_col, "_lag", lag)
-    df[[paste0("log_delta_", value_col, "_lag", lag)]] <- log(df[[current_col]]+1) - log(df[[start_col]] + 1)
+    df[[paste0("log_delta_", value_col, "_lag", lag)]] <-
+      log1p(df[[current_col]] / log1p_scale) - log1p(df[[start_col]] / log1p_scale)
   }
   return (as.data.frame(df))
 }
@@ -402,32 +406,60 @@ create_genuine_event_lookup <- function(df, value_col, refd_col, lag_col,
 
 #' Add log-transformed columns for specified numerical variables
 #'
-#' This function applies a log transformation to specified value-related columns
-#' by adding 1 to avoid issues with zero values.
+#' Applies the working-scale transformation `log1p(x / a)`, with
+#' `a = log1p_scale`, to the value-related columns. Applied to prepared data, it
+#' re-transforms them with another scale.
 #'
 #' @param df Data frame containing the numerical columns to be transformed.
-#' @param lagged_term_list A vector of integers specifying the lagged columns to transform.
+#' @param lagged_term_list A vector of integers specifying the lagged columns
+#'   to transform. `NULL` (default) uses every `value_7dav_lag<k>` column.
+#' @param log1p_scale Positive scale `a` of the working-scale transformation
+#'   `z = log1p(x / a)` (default `1`): one number, or one per row of `df`
+#'   (for example, each location's scale in data pooled across locations).
 #'
 #' @details
 #' - The function creates log-transformed versions of the following columns:
 #'   `"value_raw"`, `"value_7dav"`, `"value_target"`, `"value_target_7dav"`,
 #'   and the lagged columns specified in `lagged_term_list` (e.g., `"value_7dav_lag1"`, `"value_7dav_lag2"`, etc.).
-#' - The transformation used is `log(value + 1)`, which ensures stability when values are zero.
+#' - When both `value_7dav_lagk` and `value_7dav_start_lagk` are present, the
+#'   revision magnitude `log_delta_value_7dav_lagk` is (re)computed as
+#'   `log1p(value_7dav_lagk / a) - log1p(value_7dav_start_lagk / a)`.
+#' - The scale is recorded in a `log1p_scale` column, which the forecasting
+#'   functions use to return predictions to the reporting scale.
 #'
 #' @return A modified data frame with additional log-transformed columns.
 #'
 #' @export
-add_log_transformed <- function(df, lagged_term_list) {
+add_log_transformed <- function(df, lagged_term_list = NULL, log1p_scale = 1) {
+  log1p_scale <- check_row_log1p_scale(log1p_scale, nrow(df))
+  if (is.null(lagged_term_list)) {
+    lag_cols <- grep("^value_7dav_lag[0-9]+$", colnames(df), value = TRUE)
+    lagged_term_list <- as.numeric(sub("^value_7dav_lag", "", lag_cols))
+  }
   cols <- c(c("value_raw", "value_7dav", "value_target", "value_target_7dav"),
             paste0("value_7dav_lag", lagged_term_list))
 
-  # Apply log transformation
   for (col in cols) {
     if (col %in% colnames(df)) {  # Ensure the column exists in df before applying transformation
-      df[[paste0("log_", col)]] <- log(df[[col]] + 1)
+      df[[paste0("log_", col)]] <- log1p(df[[col]] / log1p_scale)
     }
   }
+  for (lag in lagged_term_list) {
+    current_col <- paste0("value_7dav_lag", lag)
+    start_col <- paste0("value_7dav_start_lag", lag)
+    if (all(c(current_col, start_col) %in% colnames(df))) {
+      df[[paste0("log_delta_value_7dav_lag", lag)]] <-
+        log1p(df[[current_col]] / log1p_scale) - log1p(df[[start_col]] / log1p_scale)
+    }
+  }
+  df$log1p_scale <- log1p_scale
   return (as.data.frame(df))
+}
+
+# Reporting-scale fraction from numerator and denominator columns:
+# num / max(denom, num, 1), which lies in [0, 1] for non-negative inputs.
+combine_fraction <- function(numerator, denominator) {
+  numerator / pmax(denominator, numerator, 1)
 }
 
 #' Add date-related parameters to the dataset
@@ -462,10 +494,9 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'
 #' This function processes input data by handling missing values, computing lagged terms,
 #' generating smoothed values, and transforming data for further analysis.
-#' It supports both count and fraction data types and ensures consistency in column naming.
-#' If two value column names are provided and the data type is "fraction", then the first
-#' value column is treated as the column for numerators while the second column is treated as
-#' the column for denominators.
+#' One value column is used as given, whatever it measures (a count, a
+#' proportion or a percentage). Two value columns are a numerator and a
+#' denominator, combined into a fraction.
 #'
 #' @param df Data frame containing the input data.
 #' @param value_col Character vector specifying the column(s) containing values.
@@ -478,7 +509,8 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #' @param lagged_term_list Reference-date gaps, in days, for the lagged value
 #'   and revision-magnitude features (see [add_lagged_terms()]). When `NULL`,
 #'   `c(1, 7)` for daily data and `c(7, 14)` for weekly data.
-#' @param value_type Character indicating the type of values ('count' or 'fraction').
+#' @param value_type Character indicating the type of values (`"count"` or
+#'   `"fraction"`). Its behavior is described below.
 #' @param temporal_resol `"daily"` or `"weekly"`, chosen by the user. `"weekly"`
 #'   treats the archive as strictly weekly: reference and report dates are moved
 #'   to the end of their epiweek and only the last report in each epiweek is
@@ -503,6 +535,19 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   [add_lagged_terms()]); this is much faster. It applies only when no 7-day
 #'   average is taken (`smoothed = TRUE` with daily data); otherwise every
 #'   daily reference date is still built, because the average spans them.
+#' @param log1p_scale Scale `a` of the working-scale transformation
+#'   `z = log1p(x / a)`, recorded in the returned `log1p_scale` column. `NULL`
+#'   (default) is adaptive: [adaptive_log1p_scale()], the median of the positive
+#'   `x` of the raw releases reported by `target_as_of_date` at lags below
+#'   `ref_lag`. A positive number
+#'   fixes `a`. The adaptive scale uses every release in `df` up to
+#'   `target_as_of_date`, so prepared data used at an earlier origin carry a
+#'   scale that later releases influenced. [delphirf_nowcast_preprocessed()]
+#'   (and so [delphirf_nowcast()] and [delphirf_backtest()]) therefore
+#'   recomputes it at each forecast origin from the releases reported by then;
+#'   when calling [revision_forecast()] or [cv_revision_forecast()] directly,
+#'   prepare the data with `target_as_of_date` at the origin, or re-transform
+#'   them with [add_log_transformed()].
 #' @details Lag 7 is always added to `lagged_term_list`, because weekly-change
 #'   features are required downstream. Output rows have `lag < ref_lag`, and
 #'   raw date and lag columns are normalized to `reference_date`, `report_date`,
@@ -524,10 +569,19 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   is non-genuine, but its observed component can affect later constructed
 #'   features. [delphirf_nowcast_preprocessed()] can independently retain only
 #'   genuine rows for
-#'   training and testing. Counts and fractions
-#'   supplied as one value column use `log(value + 1)`. Fractions supplied as
-#'   numerator and denominator columns use
-#'   `log(numerator + 1) - log(denominator + 1)`. For daily data, preprocessing
+#'   training and testing. Negative raw values are first changed to `NA` and
+#'   follow the same missing-value handling. With `value_type = "count"`, only
+#'   the first value column is used. With `value_type = "fraction"`, one column
+#'   is used directly as a ratio or percentage; two columns are treated as
+#'   numerator and denominator. Values are modelled on the working scale
+#'   `z = log1p(x / a)`, with `a = log1p_scale`, where `x` is that selected single
+#'   column, or, for numerator and denominator columns, `numerator / max(denominator,
+#'   numerator, 1)`. With two columns the seven-day averages, lagged values and
+#'   targets are built for the numerator and denominator separately (kept in
+#'   the suffixed columns) and then combined into `x` this way. The returned
+#'   `upper_bound` column is `1` for two columns and `NA` (none) for one: the
+#'   forecasting functions return predictions `a * expm1(z)`, non-negative and,
+#'   where it is set, at most `upper_bound`. For daily data, preprocessing
 #'   retains all seven weekday indicators for reference and report dates;
 #'   automatic model construction omits Sunday from each set as the baseline.
 #' @return A tibble containing the prepared reporting triangle and model
@@ -541,26 +595,49 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
                                temporal_resol="daily", smoothed=FALSE,
                                target_as_of_date = NULL,
                                revision_start_lag = NULL,
-                               real_reference_dates_only = FALSE) {
+                               real_reference_dates_only = FALSE,
+                               log1p_scale = NULL) {
+  log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
+  value_type <- match.arg(value_type, c("count", "fraction"))
+  if (!length(value_col)) stop("value_col must name at least one column.", call. = FALSE)
   if (value_type == "count") {
-    if (length(value_col) > 1) warning("Multiple value column names provided; only the first one will be used.")
-    if (length(unique(suffixes)) > 1) warning("Multiple suffixes provided; only the first one will be used.")
+    if (length(value_col) > 1) {
+      warning("value_type = \"count\" uses only the first value_col; the remaining columns are ignored.",
+              call. = FALSE)
+    }
     value_col <- value_col[1]
+    if (length(suffixes) > 1) {
+      warning("Multiple suffixes provided; only the first one will be used.", call. = FALSE)
+    }
     suffixes <- suffixes[1]
-  } else if (value_type == "fraction") {
+  } else {
     if (length(value_col) > 2) {
-      warning("More than two value column names provided; only the first two will be used as numerator and denominator.")
+      warning("value_type = \"fraction\" uses only the first two value_col entries.",
+              call. = FALSE)
       value_col <- value_col[1:2]
-    } else if (length(value_col) == 1) {
-      suffixes <- c("")
     }
-    if (length(unique(suffixes)) > length(value_col)) {
-      number_word <- c("one", "two")[[length(value_col)]]
-      warning(sprintf("More than two suffixes provided; only the first %s will be used.", number_word))
-      suffixes <- suffixes[1:length(value_col)]
+    if (length(value_col) == 1) {
+      warning("A one-column fraction is used directly as the supplied ratio or percentage; it is not rescaled or bounded.",
+              call. = FALSE)
+      suffixes <- ""
+    } else {
+      warning(sprintf("For value_type = \"fraction\", \"%s\" is the numerator and \"%s\" is the denominator.",
+                      value_col[1], value_col[2]), call. = FALSE)
     }
-    if (length(unique(suffixes)) < length(value_col)) {
-      warning("Insufficient suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used.")
+  }
+  if (length(value_col) == 2) {
+    if (length(suffixes) > 2L) {
+      warning("More than two suffixes provided; only the first two will be used.",
+              call. = FALSE)
+      suffixes <- suffixes[1:2]
+    }
+    if (length(suffixes) < 2L) {
+      warning("Insufficient suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used.",
+              call. = FALSE)
+      suffixes <- c("_num", "_denom")
+    } else if (anyDuplicated(suffixes)) {
+      warning("Duplicate suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used.",
+              call. = FALSE)
       suffixes <- c("_num", "_denom")
     }
   }
@@ -584,6 +661,13 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
   # is excluded entirely. Missing rows within a usable episode remain in the
   # input so fill_missing_updates() can carry the preceding value forward.
   spec$check_reports(df, value_col, refd_col, lag_col)
+  # Negative raw values are unusable observations. Treat them like other
+  # missing raw values so genuine-event marking, filling, target construction
+  # and complete-case filtering all use the package's existing NA path.
+  for (column in value_col) {
+    negative <- !is.na(df[[column]]) & df[[column]] < 0
+    df[[column]][negative] <- NA_real_
+  }
   raw_reference_dates <- spec$as_reference_date(as.Date(df[[refd_col]]))
   usable_rows <- stats::complete.cases(df[, value_col, drop = FALSE])
   eligible_reference_dates <- unique(raw_reference_dates[
@@ -623,6 +707,21 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     target_as_of_date = effective_target_as_of_date
   )
 
+  # Adaptive scale: the median positive reporting-scale value x of the raw
+  # releases reported by the as-of date at lags below the target lag (the
+  # releases the returned rows hold).
+  if (is.null(log1p_scale)) {
+    released <- as.Date(df[[refd_col]]) + df[[lag_col]] <= effective_target_as_of_date &
+      df[[lag_col]] < ref_lag
+    released <- !is.na(released) & released
+    x <- if (length(value_col) > 1) {
+      combine_fraction(df[[value_col[1]]][released], df[[value_col[2]]][released])
+    } else {
+      df[[value_col]][released]
+    }
+    log1p_scale <- adaptive_log1p_scale(x)
+  }
+
   # Only rows with lag < ref_lag are returned, but their 7-day averages and
   # lag terms read the same report date's earlier reference dates, at lags up
   # to ref_lag - 1 + max(lagged_term_list) + 6. The grid keeps a generous
@@ -649,9 +748,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     }
     filled_df <- add_lagged_terms(filled_df, "value_7dav", "reference_date", "lag", lagged_term_list,
                                   temporal_resol, start_lag = revision_start_lag,
-                                  grid_max_lag = if (real_only) max_feature_lag else NULL)
-    filled_df <- attach_target_lookup(filled_df, target_lookup)
-    add_log_transformed(filled_df, lagged_term_list)
+                                  grid_max_lag = if (real_only) max_feature_lag else NULL,
+                                  log1p_scale = log1p_scale)
+    attach_target_lookup(filled_df, target_lookup)
   })
 
   merged_df <- Reduce(
@@ -664,19 +763,26 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     dfList
   )
 
+  # Two columns: combine each numerator-denominator pair into the
+  # reporting-scale fraction num / max(denom, num, 1). The components stay in
+  # their suffixed columns.
   if (length(value_col) > 1) {
-    cols <- colnames(merged_df)[grepl("value", colnames(merged_df), ignore.case = TRUE)]
-    cols <- setdiff(cols, "target_value_source")
-    pattern <- paste0("(", suffixes[1], "|", suffixes[2], ")$")
-    clean_cols <- gsub(pattern, "", cols) # remove suffixes
-    filtered_cols <- unique(clean_cols[grepl("log", clean_cols)])
-
-    for (col in filtered_cols){
-      col_clean <- sub("^log_", "", col)
-      merged_df[[col]] <- merged_df[[paste0(col, suffixes[1])]] - merged_df[[paste0(col, suffixes[2])]]
-      merged_df[[col_clean]] <- exp(merged_df[[col]])
+    fraction_cols <- c("value_raw", "value_7dav", "value_target", "value_target_7dav",
+                       paste0("value_7dav_lag", lagged_term_list),
+                       paste0("value_7dav_start_lag", lagged_term_list))
+    for (col in fraction_cols) {
+      num_col <- paste0(col, suffixes[1])
+      denom_col <- paste0(col, suffixes[2])
+      if (all(c(num_col, denom_col) %in% colnames(merged_df))) {
+        merged_df[[col]] <- combine_fraction(merged_df[[num_col]], merged_df[[denom_col]])
+      }
     }
   }
+  merged_df <- add_log_transformed(merged_df, lagged_term_list, log1p_scale = log1p_scale)
+  # Upper bound of predictions on the reporting scale: a two-column fraction
+  # lies in [0, 1]; a one-column value has none (NA). Predictions are always
+  # non-negative.
+  merged_df$upper_bound <- if (length(value_col) == 2) 1 else NA_real_
 
   merged_df$inv_log_lag <- 1/(merged_df$lag + 1)
   merged_df <- add_params_for_dates(

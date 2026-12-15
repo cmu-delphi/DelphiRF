@@ -88,8 +88,7 @@ structured correctly for modeling. Users are required to specify:
     value columns (default: `c("")`)
 -   `lagged_term_list`: An optional **numeric vector** of positive lag
     values, in days, to include in preprocessing
--   `value_type`: A string indicating the type of value (“count” or
-    “fraction”) (default: “count”)
+-   `value_type`: `"count"` uses only the first value column; `"fraction"` uses one supplied ratio/percentage column directly or the first two columns as numerator and denominator. Ignored or inferred column roles produce warnings.
 -   `temporal_resol`: The temporal resolution of the data, either
     `"daily"` or “weekly” (default: “daily”)
 -   `smoothed`: A logical value (`TRUE`/`FALSE`) indicating whether the
@@ -132,10 +131,24 @@ both reference and report dates. Automatic model construction uses
 Monday through Saturday and omits Sunday from each set as the baseline
 category.
 
-For count data and fraction data supplied as one value column, DelphiRF
-uses `log(value + 1)`. For fraction data supplied as numerator and
-denominator columns, it uses
-`log(numerator + 1) - log(denominator + 1)`.
+DelphiRF models each value on the working scale `z = log1p(x / a)`.
+`value_type = "count"` uses the first value column. `value_type = "fraction"`
+uses one supplied ratio or percentage column directly, or the first two value
+columns as numerator and denominator, with
+`x = numerator / max(denominator, numerator, 1)` built after the seven-day
+averages, lags and targets of each component. Extra columns are ignored with a
+warning. Negative raw values become `NA` and follow the usual missing-value
+handling. By default the scale `a` is adaptive: per location and forecast
+origin, the median positive `x` of the releases reported by the origin
+(`adaptive_log1p_scale()`), so later releases never affect it and rescaling the
+input rescales the forecasts alike. Pass `log1p_scale = <number>` to fix it.
+Predictions are returned as `a * expm1(z)`, never negative and, for a
+two-column fraction, at most 1, with `a` in the `log1p_scale` column.
+Revisions themselves may be negative (a later release below an earlier
+one); only the final predictions on the reporting scale are constrained. With
+`a = 1`, one value column reproduces the earlier `log(x + 1)` features, but two
+columns do not reproduce the earlier `log(num + 1) - log(denom + 1)`: that
+transformation was replaced and is not available.
 
 For example, ma\_dph is a count-based dataset containing the 7-day
 moving average of daily reported COVID-19 confirmed cases in MA.
@@ -225,11 +238,7 @@ To forecast an already prepared reporting triangle using
 -   `df`: A **data frame** containing the input data.
 -   `testing_start_date`: A **Date** object giving the forecast origin
     (e.g., `as.Date("2021-12-06")`).
--   `working_scale`: `"log_value"` when preprocessing received one value
-    column (a count or a directly supplied rate), or `"log_ratio"` when
-    it received numerator and denominator columns. This sets how
-    predictions are returned to the reporting scale. It is required;
-    there is no default.
+-   `value_type`: `"count"` uses the first value column; `"fraction"` uses one ratio/percentage column or the first two columns as numerator and denominator.
 
 Training rows are releases reported by the origin,
 `report_date <= testing_start_date`, whose target matured inside the
@@ -250,7 +259,6 @@ prediction use only rows marked as usable raw observations by
     # Forecast from the prepared reporting triangle
     results <- delphirf_nowcast_preprocessed(
       df, as.Date("2021-12-06"),
-      working_scale = "log_value",
       model_save_dir = file.path(tempdir(), "DelphiRF-readme-models")
     )
 
@@ -288,8 +296,8 @@ prediction use only rows marked as usable raw observations by
       filter(reference_date >= as.Date("2021-12-01"))
 
     ggplot(visual_part) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"), linetype="longdash") +
-      geom_line(aes(reference_date, exp(log_value_7dav) - 1, col="Reported"),linetype="solid") +
-      geom_line(aes(reference_date, exp(log_value_target_7dav) - 1, col="Target"),linetype="solid") +
+      geom_line(aes(reference_date, log1p_scale * expm1(log_value_7dav), col="Reported"),linetype="solid") +
+      geom_line(aes(reference_date, log1p_scale * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
       scale_colour_manual(name="",values=c("indianred3","gray", "black"))+
       theme_classic()+
       geom_ribbon(fill="indianred3",aes(x = reference_date,ymin=predicted_tau0.25,
@@ -306,8 +314,8 @@ The user may optionally specify the following arguments: - `taus`: A
 Duplicate levels are removed while preserving their first-occurrence
 order.
 - `test_lag_groups`: A **vector** specifying the lag groups to be
-tested. When omitted, DelphiRF selects `TEST_LAG_GROUPS_DAILY` or
-`TEST_LAG_GROUPS_WEEKLY` from `temporal_resol`.
+tested. When omitted, every distinct test lag below the target lag is
+fitted separately.
 - `smoothed_target`: A **logical** value choosing the response column:
 the 7-day-average target (`TRUE`) or the unsmoothed target (`FALSE`)
 (default: `TRUE`).
@@ -351,8 +359,8 @@ predictions (`TRUE`) or not (`FALSE`) (default: `TRUE`).
 These parameters define how output files will be named: - `geo`: A
 **string** specifying the geographical location code (default:
 `"ma"`).
-- `value_type`: A **string** indicating the type of the target variable,
-either `"count"` or `"fraction"` (default: `"count"`).
+- `value_type`: `"count"` or `"fraction"` (default: `"count"`); it selects
+count versus fraction preprocessing and is also recorded in model-cache folders.
 - `model_save_dir`: Directory for model cache files. On R 4.0 and later,
 DelphiRF uses the platform-specific user cache returned by
 `tools::R_user_dir("DelphiRF", "cache")`, allowing fitted models to be
@@ -370,13 +378,16 @@ indicator (default: `""`).
 training period. When omitted, `delphirf_nowcast_preprocessed()` uses `testing_start_date`;
 it cannot be later than the test origin.
 
-Forecast results retain both scales. `predicted_tau*` columns are on the
-original reporting scale. Their paired `predicted_tau*_working` columns
-retain the exact transformed values used by the fitted model. Scores
-follow the same split: `wis_reporting` is the weighted interval score of
-the reporting-scale predictions against the target in reported units,
-and `wis_working` is the score on the model’s log scale.
-Cross-validation compares candidates by `wis_working`.
+Forecast results retain predictions on both scales. `predicted_tau*`
+columns are on the original reporting scale, while their paired
+`predicted_tau*_working` columns retain the exact transformed values used
+by the fitted model for diagnostics. Evaluation is only on the reporting
+scale: `wis_reporting` is the weighted interval score of the
+reporting-scale predictions against the target in reported units.
+Cross-validation compares candidates by `wis_reporting` and can average
+all scored rows together (`score_aggregation = "all_rows"`) or give every
+location equal weight by first averaging within location
+(`"equal_locations"`).
 
 ### Generate a Revision Forecast for a Specific `test_lag_group`
 
@@ -399,7 +410,6 @@ users must specify `train_data` and `test_data` separately.
     result <- revision_forecast(
       train_data_for_lag1, test_data_for_lag1, TAUS,
       lambda = 0.1, gamma = 0.1,
-      working_scale = "log_value",
       model_save_dir = file.path(tempdir(), "DelphiRF-readme-models"),
       training_end_date = origin,
       train_models = TRUE,
@@ -407,9 +417,9 @@ users must specify `train_data` and `test_data` separately.
     )
 
     # Display the last few rows of the result
-    tail(result[c("reference_date", "report_date", "lag", "log_value_7dav", "log_value_target_7dav", "wis_working", "wis_reporting")])
+    tail(result[c("reference_date", "report_date", "lag", "log_value_7dav", "log_value_target_7dav", "wis_reporting")])
 
-    ## # A tibble: 6 × 7
+    ## # A tibble: 6 × 6
     ##   reference_date report_date   lag log_value_7dav log_value_target_7dav
     ##   <date>         <date>      <dbl>          <dbl>                 <dbl>
     ## 1 2022-06-24     2022-06-25      1           0                     7.19
@@ -418,15 +428,15 @@ users must specify `train_data` and `test_data` separately.
     ## 4 2022-06-27     2022-06-28      1           7.03                  7.24
     ## 5 2022-06-28     2022-06-29      1           6.99                  7.24
     ## 6 2022-06-29     2022-06-30      1           7.03                  7.25
-    ## # ℹ 2 more variables: wis_working <dbl>, wis_reporting <dbl>
+    ## # ℹ 1 more variable: wis_reporting <dbl>
 
-    # Mean WIS on the reporting scale, in cases
+    # Mean reporting-scale WIS. The printed value is in cases, not percent.
     mean(result$wis_reporting, na.rm = TRUE)
 
     ## [1] 29.07713
 
-    # The same score relative to the size of the target, in percent
-    target <- exp(result$log_value_target_7dav) - 1
+    # Mean row-relative WIS. The printed value is a percentage of the target.
+    target <- result$log1p_scale * expm1(result$log_value_target_7dav)
     100 * mean(result$wis_reporting / target, na.rm = TRUE)
 
     ## [1] 2.165834
@@ -434,8 +444,8 @@ users must specify `train_data` and `test_data` separately.
 Visualize the forecast result:
 
     ggplot(result) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"), linetype="longdash") +
-      geom_line(aes(reference_date, exp(log_value_7dav) - 1, col="Reported"),linetype="solid") +
-      geom_line(aes(reference_date, exp(log_value_target_7dav) - 1, col="Target"),linetype="solid") +
+      geom_line(aes(reference_date, log1p_scale * expm1(log_value_7dav), col="Reported"),linetype="solid") +
+      geom_line(aes(reference_date, log1p_scale * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
       scale_colour_manual(name="",values=c("indianred3","gray", "black"))+
       theme_classic()+
       geom_ribbon(fill="indianred3",aes(x = reference_date,ymin=predicted_tau0.25,
@@ -452,14 +462,16 @@ grid of hyperparameters for a single `test_lag_group`. It keeps the rows
 inside the training window and assigns them to folds in turn, so the
 folds are not ordered in time; it is meant for hyperparameter tuning,
 not prospective evaluation. It returns the set of hyperparameters with
-the lowest mean weighted interval score (WIS). WIS is calculated as
-twice the mean quantile pinball loss, matching the definition previously
-used through `evalcast`.
+the lowest reporting-scale weighted interval score (WIS). WIS is
+calculated as twice the mean quantile pinball loss, matching the
+definition previously used through `evalcast`. By default
+`score_aggregation = "all_rows"` averages every scored validation row;
+use `"equal_locations"` to average within each location first and give
+every location equal weight.
 
     # Perform cross-validation to select optimal hyperparameters
     hyperparams <- cv_revision_forecast(
       train_data, 1,
-      working_scale = "log_value",
       training_end_date = origin,
       lambda_candidates = c(0.01, 0.1, 1),
       gamma_candidates = c(0.1, 1, 10),
@@ -467,75 +479,56 @@ used through `evalcast`.
       n_folds = 2
     )
 
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-    ## Warning in mean.default(scores, na.rm = TRUE): argument is not numeric or
-    ## logical: returning NA
-
     # Display selected hyperparameters
     hyperparams
 
     ## $best_lambda
-    ## [1] 1
+    ## [1] 0.01
     ##
     ## $best_gamma
-    ## [1] 0.1
+    ## [1] 1
     ##
     ## $best_lag_pad
-    ## [1] 3
+    ## [1] 0
     ##
     ## $scores
-    ##    lambda gamma lag_pad mean_wis_working
-    ## 1    0.01   0.1       0               NA
-    ## 2    0.01   0.1       1       0.13677794
-    ## 3    0.01   0.1       2       0.13677794
-    ## 4    0.01   0.1       3       0.05532908
-    ## 5    0.01   1.0       0               NA
-    ## 6    0.01   1.0       1       0.13563661
-    ## 7    0.01   1.0       2       0.13563661
-    ## 8    0.01   1.0       3       0.05461094
-    ## 9    0.01  10.0       0               NA
-    ## 10   0.01  10.0       1       0.12734590
-    ## 11   0.01  10.0       2       0.12734590
-    ## 12   0.01  10.0       3       0.05329347
-    ## 13   0.10   0.1       0               NA
-    ## 14   0.10   0.1       1       0.13539373
-    ## 15   0.10   0.1       2       0.13539373
-    ## 16   0.10   0.1       3       0.05346575
-    ## 17   0.10   1.0       0               NA
-    ## 18   0.10   1.0       1       0.13586967
-    ## 19   0.10   1.0       2       0.13586967
-    ## 20   0.10   1.0       3       0.05342180
-    ## 21   0.10  10.0       0               NA
-    ## 22   0.10  10.0       1       0.12920772
-    ## 23   0.10  10.0       2       0.12920772
-    ## 24   0.10  10.0       3       0.05122502
-    ## 25   1.00   0.1       0               NA
-    ## 26   1.00   0.1       1       0.14191125
-    ## 27   1.00   0.1       2       0.14191125
-    ## 28   1.00   0.1       3       0.04881100
-    ## 29   1.00   1.0       0               NA
-    ## 30   1.00   1.0       1       0.14117980
-    ## 31   1.00   1.0       2       0.14117980
-    ## 32   1.00   1.0       3       0.04963517
-    ## 33   1.00  10.0       0               NA
-    ## 34   1.00  10.0       1       0.12560268
-    ## 35   1.00  10.0       2       0.12560268
-    ## 36   1.00  10.0       3       0.05134993
+    ##    lambda gamma lag_pad mean_wis_reporting
+    ## 1    0.01   0.1       0         56.34386
+    ## 2    0.01   0.1       1         84.99425
+    ## 3    0.01   0.1       2        106.33468
+    ## 4    0.01   0.1       3        126.57347
+    ## 5    0.01   1.0       0         54.21242
+    ## 6    0.01   1.0       1         84.90564
+    ## 7    0.01   1.0       2        108.39662
+    ## 8    0.01   1.0       3        127.12712
+    ## 9    0.01  10.0       0         59.37065
+    ## 10   0.01  10.0       1         83.65257
+    ## 11   0.01  10.0       2        117.88229
+    ## 12   0.01  10.0       3        146.11968
+    ## 13   0.10   0.1       0         55.47925
+    ## 14   0.10   0.1       1         87.35640
+    ## 15   0.10   0.1       2        107.85026
+    ## 16   0.10   0.1       3        128.02643
+    ## 17   0.10   1.0       0         55.26253
+    ## 18   0.10   1.0       1         87.32333
+    ## 19   0.10   1.0       2        110.06720
+    ## 20   0.10   1.0       3        130.59368
+    ## 21   0.10  10.0       0         61.27002
+    ## 22   0.10  10.0       1         86.42128
+    ## 23   0.10  10.0       2        126.53676
+    ## 24   0.10  10.0       3        154.87192
+    ## 25   1.00   0.1       0         56.02147
+    ## 26   1.00   0.1       1         96.13839
+    ## 27   1.00   0.1       2        116.72261
+    ## 28   1.00   0.1       3        139.23467
+    ## 29   1.00   1.0       0         55.87113
+    ## 30   1.00   1.0       1         95.93973
+    ## 31   1.00   1.0       2        119.34968
+    ## 32   1.00   1.0       3        141.92106
+    ## 33   1.00  10.0       0         62.20139
+    ## 34   1.00  10.0       1         96.51059
+    ## 35   1.00  10.0       2        144.08877
+    ## 36   1.00  10.0       3        172.87441
 
     # Training and Forecasting with Optimized Parameters
     # Prepare training and test data using optimized lag padding
@@ -547,19 +540,19 @@ used through `evalcast`.
       train_data_for_lag1, test_data_for_lag1, TAUS,
       lambda = hyperparams$best_lambda,
       gamma = hyperparams$best_gamma,
-      working_scale = "log_value",
       model_save_dir = file.path(tempdir(), "DelphiRF-readme-models"),
       training_end_date = origin,
       train_models = TRUE,
       make_predictions = TRUE
     )
 
-    # Mean WIS on the reporting scale (in cases) and relative to the target (in percent)
+    # Mean reporting-scale WIS. The printed value is in cases, not percent.
     mean(result$wis_reporting, na.rm = TRUE)
 
-    ## [1] 26.63967
+    ## [1] 24.70442
 
-    target <- exp(result$log_value_target_7dav) - 1
+    # Mean row-relative WIS. The printed value is a percentage of the target.
+    target <- result$log1p_scale * expm1(result$log_value_target_7dav)
     100 * mean(result$wis_reporting / target, na.rm = TRUE)
 
-    ## [1] 1.985552
+    ## [1] 1.84624

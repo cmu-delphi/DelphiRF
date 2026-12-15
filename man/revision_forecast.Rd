@@ -18,7 +18,7 @@ revision_forecast(
   test_lag_group = "",
   geo = "ma",
   value_type = "count",
-  working_scale,
+  log1p_scale = NULL,
   model_save_dir = default_model_save_dir(),
   indicator = "testdata",
   signal = "",
@@ -88,16 +88,13 @@ name.}
 
 \item{geo}{Location label. Used only in the model cache file name.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}. In the forecasting
-functions it is used only in the model cache folder name; \code{working_scale}
-sets how predictions are transformed back.}
+\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract
+used by \code{data_preprocessing()}; it also labels the model cache folder.}
 
-\item{working_scale}{Required; there is no default. The scale the model
-is fitted on, which sets how predictions are returned to the reporting
-scale: \code{"log_value"} when preprocessing received one value column (a count
-or a directly supplied rate), modelled as \code{log(value + 1)}; \code{"log_ratio"}
-when it received numerator and denominator columns, modelled as
-\code{log(numerator + 1) - log(denominator + 1)}.}
+\item{log1p_scale}{Positive scale \code{a} of the transformation
+\code{log1p(x / a)}. \code{NULL} reads the scale recorded in prepared rows
+(or uses 1 for legacy prepared data). A supplied value must match the scale
+used to transform the data. Predictions are returned as \code{a * expm1(z)}.}
 
 \item{model_save_dir}{Directory for model cache files. On R 4.0 and later,
 models are stored by default in DelphiRF's platform-specific user cache
@@ -172,9 +169,8 @@ model, so a cached model clips the same way when it is reused.}
 }
 \value{
 A tibble containing forecasts and, when the completed revision value
-is available, evaluation scores: \code{wis_working}, the WIS on the model's
-working (log) scale, and \code{wis_reporting}, the WIS of the reporting-scale
-predictions against the target on the reporting scale. It is empty when
+is available, \code{wis_reporting}, the WIS of the reporting-scale predictions
+against the target in reported units. It is empty when
 \code{make_predictions} is \code{FALSE} or no test row has all its predictors.
 Test rows left out because a predictor is missing are listed, with the
 reason, in the \code{"dropped_test_rows"} attribute (see

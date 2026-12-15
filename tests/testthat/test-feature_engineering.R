@@ -363,19 +363,24 @@ test_that("fraction observations require both numerator and denominator", {
     numerator = c(1, 2, 2, 1, 2, 3),
     denominator = c(10, NA, 20, NA, NA, NA)
   )
-  result <- data_preprocessing(
+  result <- suppressWarnings(data_preprocessing(
     raw, c("numerator", "denominator"), "ref_date", "lag", ref_lag = 3,
     suffixes = c("_num", "_denom"), lagged_term_list = c(1, 7),
     value_type = "fraction", smoothed = TRUE,
     target_as_of_date = as.Date("2024-01-04")
-  )
+  ))
 
   expect_setequal(unique(result$reference_date), as.Date("2024-01-01"))
   expect_equal(result$genuine_event[match(0:2, result$lag)], c(TRUE, FALSE, TRUE))
   expect_true(all(result$target_source_lag == 2))
   expect_equal(unique(result$value_target_num), 2)
   expect_equal(unique(result$value_target_denom), 20)
-  expect_equal(unique(result$value_target), 3 / 21)
+  # num / max(denom, num, 1)
+  expect_equal(unique(result$value_target), 2 / 20)
+  # The adaptive scale: the median positive fraction released below the target lag.
+  a <- unique(result$log1p_scale)
+  expect_equal(a, median(c(1 / 10, 2 / 20)))
+  expect_equal(unique(result$log_value_target), log1p((2 / 20) / a))
 })
 
 test_that("weekly raw targets retain Friday and keep day-based lags", {
@@ -459,17 +464,17 @@ test_that("data_preprocessing uses denominator-only revisions for fraction targe
     denominator = c(100, 100, 200, 200)
   )
 
-  result <- data_preprocessing(
+  result <- suppressWarnings(data_preprocessing(
     raw, c("numerator", "denominator"), "ref_date", "lag", 60,
     suffixes = c("_num", "_denom"), lagged_term_list = c(1, 7),
     value_type = "fraction", temporal_resol = "daily", smoothed = TRUE
-  )
+  ))
 
   expect_true(all(result$target_lag == 60))
   expect_true(all(result$target_date == as.Date("2024-03-01")))
   expect_true(all(result$target_source_lag == 59))
   expect_true(all(result$target_value_source == "carried_forward"))
-  expect_equal(unique(result$log_value_target), log(11) - log(101))
+  expect_equal(unique(result$log_value_target), log1p((10 / 100) / unique(result$log1p_scale)))
 })
 
 
@@ -564,28 +569,39 @@ test_that("data_preprocessing handles multiple value columns correctly", {
   expect_warning(
     data_preprocessing(df, value_col = c("cases", "deaths"), refd_col = "ref_date",
                        lag_col = "lag", ref_lag = 7, value_type = "count"),
-    "Multiple value column names provided; only the first one will be used."
+    "uses only the first value_col"
     )
-  expect_warning(
+  expect_warning(expect_warning(
     data_preprocessing(df, value_col = c("cases", "deaths", "extra"),
                        suffixes=c("_1", "_2"), refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction"),
-    "More than two value column names provided; only the first two will be used as numerator and denominator."
-    )
-  expect_warning(
+    "uses only the first two value_col entries"),
+    "is the numerator and .* is the denominator")
+  expect_warning(expect_warning(
     data_preprocessing(df, value_col = c("cases", "deaths"),  suffixes=c("_1", "_1"),
                        refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction"),
-    "Insufficient suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used."
-  )
+    "is the numerator and .* is the denominator"),
+    "Duplicate suffixes provided for numerator and denominator")
+  expect_warning(expect_warning(
+    result_with_extra_suffix <- data_preprocessing(
+      df, value_col = c("cases", "deaths"), suffixes = c("_num", "_denom", "_extra"),
+      refd_col = "ref_date", lag_col = "lag", ref_lag = 7,
+      value_type = "fraction"),
+    "is the numerator and .* is the denominator"),
+    "More than two suffixes provided; only the first two will be used")
+  expect_true(all(c("value_7dav_num", "value_7dav_denom") %in%
+                  names(result_with_extra_suffix)))
   # One column with value_type = "fraction" is a directly supplied rate.
-  expect_no_warning(
+  expect_warning(
     data_preprocessing(df, value_col = c("cases"), refd_col = "ref_date",
-                       lag_col = "lag", ref_lag = 7, value_type = "fraction")
+                       lag_col = "lag", ref_lag = 7, value_type = "fraction"),
+    "used directly as the supplied ratio or percentage"
   )
   expect_warning(
-    data_preprocessing(df, value_col = c("cases", "deaths"), refd_col = "ref_date",
-                       lag_col = "lag", ref_lag = 7, value_type = "count"),
-    "Multiple value column names provided; only the first one will be used."
+    count_result <- data_preprocessing(df, value_col = c("cases", "deaths"), refd_col = "ref_date",
+                                       lag_col = "lag", ref_lag = 7, value_type = "count"),
+    "remaining columns are ignored"
   )
+  expect_false(any(grepl("_num$|_denom$", names(count_result))))
 
   # For count data
   result_df <- data_preprocessing(df, value_col = c("cases"), refd_col = "ref_date", lag_col = "lag",
@@ -596,8 +612,9 @@ test_that("data_preprocessing handles multiple value columns correctly", {
   expect_true("log_value_7dav" %in% colnames(result_df))
 
   # For fraction data
-  result_df <- data_preprocessing(df, value_col = c("cases", "deaths"), suffixes=c("_num", "_denom"),
-                                  refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction")
+  result_df <- suppressWarnings(data_preprocessing(
+    df, value_col = c("cases", "deaths"), suffixes=c("_num", "_denom"),
+    refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction"))
   expect_s3_class(result_df, "tbl_df")
   expect_true("value_7dav" %in% colnames(result_df))
   expect_true("value_7dav_num" %in% colnames(result_df))
@@ -617,11 +634,12 @@ test_that("data_preprocessing handles multiple value columns correctly", {
 
   # Daily data in weekly mode: the reports within each epiweek are collapsed to
   # the last one, with a warning.
-  expect_warning(weekly_result <- data_preprocessing(
+  expect_warning(expect_warning(weekly_result <- data_preprocessing(
     df, value_col = c("cases", "deaths"), suffixes = c("_num", "_denom"),
     refd_col = "ref_date", lag_col = "lag", ref_lag = 7,
     value_type = "fraction", temporal_resol = "weekly"
-  ), "only the last report in each epiweek is kept")
+  ), "is the numerator and .* is the denominator"),
+  "only the last report in each epiweek is kept")
   expect_true(all(weekdays(weekly_result$reference_date) == "Saturday"))
   expect_true(all(weekly_result$lag %% 7 == 0))
 
@@ -706,7 +724,8 @@ test_that("data_preprocessing measures revision magnitude from the first report 
   row <- out[out$reference_date == as.Date("2022-02-15") & out$lag == 3, ]
   # Reference date 02-08 (k = 39) at lag 10, measured from its lag-1 report.
   expect_equal(row$value_7dav_start_lag7, 100 + 39 + 3)
-  expect_equal(row$log_delta_value_7dav_lag7, log(100 + 39 + 24 + 1) - log(100 + 39 + 3 + 1))
+  a <- unique(out$log1p_scale)
+  expect_equal(row$log_delta_value_7dav_lag7, log1p((100 + 39 + 24) / a) - log1p((100 + 39 + 3) / a))
   # It is no longer a copy of the level feature.
   expect_false(isTRUE(all.equal(out$log_delta_value_7dav_lag7, out$log_value_7dav_lag7)))
   # An explicit start lag is honoured.
@@ -736,8 +755,9 @@ test_that("revision magnitudes use each episode's own first genuine report", {
   source_k <- 13L
   expected_start <- 100 + source_k
   expect_equal(row$value_7dav_start_lag7, expected_start)
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag7,
-               log(row$value_7dav_lag7 + 1) - log(expected_start + 1))
+               log1p(row$value_7dav_lag7 / a) - log1p(expected_start / a))
   expect_lt(row$log_delta_value_7dav_lag7, 1)
 })
 
@@ -758,8 +778,9 @@ test_that("episode-specific revision starts support a mixture of lag zero and la
   row <- out[out$reference_date == refs[20] & out$lag == 5, ]
   expected_start <- 1000 + 100 * 19
   expect_equal(row$value_7dav_start_lag1, expected_start)
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag1,
-               log(row$value_7dav_lag1 + 1) - log(expected_start + 1))
+               log1p(row$value_7dav_lag1 / a) - log1p(expected_start / a))
 
   # The next source episode is k=20, whose first genuine report is lag 3.
   later_row <- out[out$reference_date == refs[21] & out$lag == 5, ]
@@ -783,8 +804,9 @@ test_that("weekly revision magnitudes use each episode's normalized first report
   row <- out[out$reference_date == refs[20] & out$lag == 14, ]
   expected_start <- 2000 + 100 * 19
   expect_equal(row$value_7dav_start_lag7, expected_start)
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag7,
-               log(row$value_7dav_lag7 + 1) - log(expected_start + 1))
+               log1p(row$value_7dav_lag7 / a) - log1p(expected_start / a))
 
   # The next source episode begins at lag 7 rather than the dataset minimum 0.
   later_row <- out[out$reference_date == refs[21] & out$lag == 14, ]
@@ -800,19 +822,25 @@ test_that("fraction revision magnitudes share the episode-specific start", {
                numerator = 1000 + 100 * k + 2 * (lags - first_lag),
                denominator = 10000 + 50 * k + lags)
   }))
-  out <- data_preprocessing(
+  out <- suppressWarnings(data_preprocessing(
     raw, value_col = c("numerator", "denominator"),
     refd_col = "reference_date", lag_col = "lag", ref_lag = 14,
     suffixes = c("_num", "_den"), lagged_term_list = c(1, 7),
     value_type = "fraction", temporal_resol = "daily", smoothed = TRUE
-  )
+  ))
 
   row <- out[out$reference_date == refs[20] & out$lag == 5, ]
   expect_equal(row$value_7dav_start_lag1_num, 1000 + 100 * 19)
   expect_equal(row$value_7dav_start_lag1_den, 10000 + 50 * 19)
+  # The revision magnitude is measured on the combined fraction.
+  fraction <- function(num, den) num / pmax(den, num, 1)
+  expect_equal(row$value_7dav_lag1,
+               fraction(row$value_7dav_lag1_num, row$value_7dav_lag1_den))
+  expect_equal(row$value_7dav_start_lag1,
+               fraction(row$value_7dav_start_lag1_num, row$value_7dav_start_lag1_den))
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag1,
-               row$log_delta_value_7dav_lag1_num -
-                 row$log_delta_value_7dav_lag1_den)
+               log1p(row$value_7dav_lag1 / a) - log1p(row$value_7dav_start_lag1 / a))
 })
 
 test_that("lag terms are validated before any work", {
@@ -840,4 +868,128 @@ test_that("a weekly target lag that is not whole weeks raises an alarm", {
   expect_no_warning(
     data_preprocessing(raw[c("ref", "lag", "value")], "value", "ref", "lag", 28,
                        temporal_resol = "weekly", smoothed = TRUE))
+})
+
+test_that("log1p_scale sets the working-scale transformation log1p(x / a)", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:9, each = 3),
+                    lag = rep(0:2, 10), value = rep(c(0, 4, 9), 10) + rep(0:9, each = 3))
+  out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 2,
+                            lagged_term_list = c(1, 7), smoothed = TRUE,
+                            log1p_scale = 0.5)
+  expect_equal(unique(out$log1p_scale), 0.5)
+  expect_equal(out$log_value_raw, log1p(out$value_raw / 0.5))
+  expect_equal(out$log_value_7dav, log1p(out$value_7dav / 0.5))
+  expect_equal(out$log_value_target, log1p(out$value_target / 0.5))
+  expect_equal(out$log_value_7dav_lag1, log1p(out$value_7dav_lag1 / 0.5))
+  expect_equal(out$log_delta_value_7dav_lag1,
+               log1p(out$value_7dav_lag1 / 0.5) - log1p(out$value_7dav_start_lag1 / 0.5))
+  expect_error(data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 2,
+                                  smoothed = TRUE, log1p_scale = 0),
+               "log1p_scale must be")
+})
+
+test_that("the default log1p_scale is the median positive release below the target lag", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:9, each = 3),
+                    lag = rep(0:2, 10), value = rep(c(0, 4, 9), 10) + rep(0:9, each = 3))
+  out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 2,
+                            lagged_term_list = c(1, 7), smoothed = TRUE)
+  released <- raw$value[raw$lag < 2]
+  a <- median(released[released > 0])
+  expect_equal(unique(out$log1p_scale), a)
+  expect_equal(out$log_value_raw, log1p(out$value_raw / a))
+  # Releases after the as-of date do not enter it.
+  later <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 2,
+                              lagged_term_list = c(1, 7), smoothed = TRUE,
+                              target_as_of_date = as.Date("2024-01-05"))
+  early <- raw[raw$ref_date + raw$lag <= as.Date("2024-01-05") & raw$lag < 2, "value"]
+  expect_equal(unique(later$log1p_scale), median(early[early > 0]))
+
+  expect_equal(adaptive_log1p_scale(c(0, NA, Inf, 2, 4, 10)), 4)
+  expect_equal(adaptive_log1p_scale(c(0, 0, NA)), 1)
+})
+
+test_that("a one-column fraction is used directly as a ratio or percentage", {
+  # A percentage between 0 and 6, as NSSP reports: nothing is rescaled or clamped.
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:1, each = 3),
+                    lag = rep(0:2, 2), pct = c(0.4, 2.5, 5.9, 0, 1.2, 3.3))
+  expect_warning(as_fraction <- data_preprocessing(
+    raw, "pct", "ref_date", "lag", ref_lag = 3,
+    lagged_term_list = c(1, 7), value_type = "fraction",
+    smoothed = TRUE, log1p_scale = 0.5), "used directly")
+  as_count <- data_preprocessing(raw, "pct", "ref_date", "lag", ref_lag = 3,
+                                 lagged_term_list = c(1, 7), value_type = "count",
+                                 smoothed = TRUE, log1p_scale = 0.5)
+  expect_identical(as_fraction, as_count)
+  first <- as_fraction[as_fraction$reference_date == as.Date("2024-01-01"), ]
+  expect_equal(first$value_raw[order(first$lag)], c(0.4, 2.5, 5.9))
+  expect_equal(unique(first$value_target), 5.9)
+  expect_equal(first$log_value_raw, log1p(first$value_raw / 0.5))
+  expect_true(all(is.na(as_fraction$upper_bound)))
+})
+
+test_that("negative raw values enter the normal missing-value path", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01"), 4), lag = 0:3,
+                    value = c(2, -1, 4, 5))
+  out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 4,
+                            lagged_term_list = c(1, 7), smoothed = TRUE,
+                            value_type = "count", log1p_scale = 1)
+  at_negative <- out[out$lag == 1, ]
+  expect_false(at_negative$genuine_event)
+  expect_equal(at_negative$value_raw, 2)
+})
+
+test_that("a fixed scale of 1 reproduces log(x + 1) for one value column", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:9, each = 4),
+                    lag = rep(0:3, 10), value = c(outer(c(3, 7, 9, 10), 1:10)))
+  out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 3,
+                            lagged_term_list = c(1, 7), smoothed = TRUE, log1p_scale = 1)
+  for (column in c("value_raw", "value_7dav", "value_target", "value_7dav_lag1")) {
+    expect_equal(out[[paste0("log_", column)]], log(out[[column]] + 1), tolerance = 1e-14)
+  }
+  expect_equal(out$log_delta_value_7dav_lag1,
+               log(out$value_7dav_lag1 + 1) - log(out$value_7dav_start_lag1 + 1), tolerance = 1e-14)
+})
+
+test_that("the adaptive scale makes the features invariant to the unit of measurement", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:19, each = 4),
+                    lag = rep(0:3, 20), value = c(outer(c(0.3, 0.7, 0.9, 1), 1 + (0:19) %% 5)))
+  proportion <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 3,
+                                   lagged_term_list = c(1, 7), smoothed = TRUE)
+  raw$value <- raw$value * 100                          # the same series as a percentage
+  percentage <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 3,
+                                   lagged_term_list = c(1, 7), smoothed = TRUE)
+  expect_equal(percentage$log1p_scale, 100 * proportion$log1p_scale)
+  expect_equal(percentage$value_raw, 100 * proportion$value_raw)
+  log_columns <- grep("^log_(value|delta)", names(proportion), value = TRUE)
+  for (column in log_columns) expect_equal(percentage[[column]], proportion[[column]])
+})
+
+test_that("numerator and denominator columns give num / max(denom, num, 1)", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:1, each = 3),
+                    lag = rep(0:2, 2),
+                    num = c(0, 5, 3, 2, 2, 2),
+                    den = c(0, 4, 6, 10, 10, 10))
+  out <- suppressWarnings(data_preprocessing(
+    raw, c("num", "den"), "ref_date", "lag", ref_lag = 3,
+    suffixes = c("_num", "_den"), lagged_term_list = c(1, 7),
+    value_type = "fraction", smoothed = TRUE, log1p_scale = 0.1))
+  first <- out[out$reference_date == as.Date("2024-01-01"), ]
+  first <- first[order(first$lag), ]
+  # 0 / max(0, 0, 1) = 0; numerator above denominator gives 1; otherwise num / den.
+  expect_equal(first$value_raw, c(0, 1, 0.5))
+  expect_equal(first$value_raw_num, c(0, 5, 3))
+  expect_equal(first$value_raw_den, c(0, 4, 6))
+  expect_equal(first$log_value_raw, log1p(first$value_raw / 0.1))
+  expect_equal(unique(first$log_value_target), log1p(0.5 / 0.1))
+})
+
+test_that("add_log_transformed takes one scale per row", {
+  df <- data.frame(value_raw = c(0, 10, 100), value_7dav = c(1, 10, 100),
+                   value_7dav_lag7 = c(1, 5, 50), value_7dav_start_lag7 = c(1, 2, 20))
+  out <- add_log_transformed(df, log1p_scale = c(1, 10, 100))
+  expect_equal(out$log_value_raw, log1p(c(0, 1, 1)))
+  expect_equal(out$log_delta_value_7dav_lag7, log1p(c(1, 0.5, 0.5)) - log1p(c(1, 0.2, 0.2)))
+  expect_equal(out$log1p_scale, c(1, 10, 100))
+  expect_error(add_log_transformed(df, log1p_scale = c(1, -1, 2)), "positive")
+  expect_error(add_log_transformed(df, log1p_scale = c(1, 2)), "log1p_scale must be")
 })

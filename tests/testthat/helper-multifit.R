@@ -33,7 +33,7 @@ make_multifit_fixture <- function(taus = 0.5) {
     test_lag_group = as.character(unique(train$lag[train$spec_id == id]))
   ))
   list(train = train, test = test, specs = specs,
-       args = list(taus = taus, smoothed_target = FALSE, working_scale = "log_value",
+       args = list(taus = taus, smoothed_target = FALSE, log1p_scale = 1,
                    training_end_date = as.Date("2023-01-31"), training_days = 30,
                    lambda = 0.1, gamma = 0.2))
 }

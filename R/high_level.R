@@ -10,7 +10,7 @@ as_delphirf_date <- function(x, argument) {
 validate_nowcast_dots <- function(dots) {
   reserved <- intersect(
     names(dots),
-    c("df", "testing_start_date", "working_scale", "geo", "value_type",
+    c("df", "testing_start_date", "log1p_scale", "geo", "value_type",
       "temporal_resol", "model_save_dir", "training_days", "genuine_training",
       "genuine_testing", "model_backend", "time_limit")
   )
@@ -30,9 +30,11 @@ bind_nowcast_results <- function(results, dropped) {
 # Check a raw revision archive: a data frame with the value, reference-date and
 # lag columns, valid dates and whole non-negative lags. Returns the archive
 # with numeric lags and the reference and report dates of its rows.
-validate_archive <- function(data, value_col, refd_col, lag_col) {
+validate_archive <- function(data, value_col, value_type, refd_col, lag_col) {
   if (!is.data.frame(data)) stop("data must be a data frame.", call. = FALSE)
-  required <- unique(c(value_col, refd_col, lag_col))
+  if (!length(value_col)) stop("value_col must name at least one column.", call. = FALSE)
+  used_value_col <- if (value_type == "count") value_col[1] else value_col[seq_len(min(2, length(value_col)))]
+  required <- unique(c(used_value_col, refd_col, lag_col))
   missing <- setdiff(required, names(data))
   if (length(missing)) {
     stop("data is missing required column(s): ", paste(missing, collapse = ", "),
@@ -59,12 +61,7 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
                                lagged_term_list, value_type, smoothed, smoothed_target,
                                real_reference_dates_only, model_save_dir, training_days,
                                genuine_training, genuine_testing, model_backend,
-                               time_limit, dots) {
-  working_scale <- if (value_type == "fraction" && length(value_col) >= 2L) {
-    "log_ratio"
-  } else {
-    "log_value"
-  }
+                               time_limit, log1p_scale, dots) {
   has_geo <- !is.null(geo_col) && geo_col %in% names(data)
   if (has_geo && anyNA(data[[geo_col]])) {
     stop(geo_col, " must not contain missing locations.", call. = FALSE)
@@ -90,6 +87,7 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
       lagged_term_list = lagged_term_list, value_type = value_type,
       temporal_resol = resolution, smoothed = smoothed,
       real_reference_dates_only = real_reference_dates_only,
+      log1p_scale = log1p_scale,
       target_as_of_date = target_as_of)
     if (!nrow(prepared)) next
     for (i in seq_along(origins)) {
@@ -98,7 +96,7 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
         df = prepared, testing_start_date = origin,
         smoothed_target = smoothed_target,
         lagged_term_list = lagged_term_list, temporal_resol = resolution,
-        geo = geo_name, value_type = value_type, working_scale = working_scale,
+        geo = geo_name, value_type = value_type, log1p_scale = log1p_scale,
         model_save_dir = model_save_dir, training_days = training_days,
         genuine_training = genuine_training, genuine_testing = genuine_testing,
         model_backend = model_backend, time_limit = time_limit), dots)
@@ -138,7 +136,9 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
 #'   treated as one series.
 #' @param suffixes Suffixes passed to [data_preprocessing()].
 #' @param lagged_term_list Optional positive feature lags, in days.
-#' @param value_type Either `"count"` or `"fraction"`.
+#' @param value_type `"count"` uses only the first `value_col`; `"fraction"`
+#'   uses one supplied ratio/percentage column directly or the first two
+#'   columns as numerator and denominator.
 #' @param temporal_resol `"daily"` (default) or `"weekly"`, chosen by the
 #'   user; DelphiRF does not detect it. `"daily"` keeps every report date: use
 #'   it for daily data and for weekly reference dates revised on any day (with
@@ -163,6 +163,8 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
 #'   completing the current reporting triangle.
 #' @param model_backend Quantile-regression backend.
 #' @param time_limit Optional solver time limit for the `quantgen` backend.
+#' @param log1p_scale Scale `a` of `log1p(x / a)`. `NULL` chooses the adaptive
+#'   per-location, per-origin scale; a positive number fixes it.
 #' @param ... Additional modeling arguments accepted by
 #'   [delphirf_nowcast_preprocessed()], such as `taus`, `test_lag_groups`,
 #'   `lambda`, `gamma`, `lag_pad`, and `params_list`. Arguments controlled by
@@ -181,13 +183,14 @@ delphirf_nowcast <- function(
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
-    time_limit = NULL, real_reference_dates_only = FALSE, ...) {
+    time_limit = NULL, real_reference_dates_only = FALSE, log1p_scale = NULL, ...) {
   value_type <- match.arg(value_type)
+  log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
   temporal_resol <- match.arg(temporal_resol)
   model_backend <- match.arg(model_backend)
   dots <- list(...)
   validate_nowcast_dots(dots)
-  archive <- validate_archive(data, value_col, refd_col, lag_col)
+  archive <- validate_archive(data, value_col, value_type, refd_col, lag_col)
 
   if (is.null(as_of)) as_of <- max(archive$report_date)
   as_of <- as_delphirf_date(as_of, "as_of")
@@ -206,7 +209,7 @@ delphirf_nowcast <- function(
     real_reference_dates_only = real_reference_dates_only, model_save_dir = model_save_dir,
     training_days = training_days, genuine_training = genuine_training,
     genuine_testing = genuine_testing, model_backend = model_backend,
-    time_limit = time_limit, dots = dots)
+    time_limit = time_limit, log1p_scale = log1p_scale, dots = dots)
 }
 
 #' Produce pseudoprospective DelphiRF nowcasts at multiple origins
@@ -236,8 +239,9 @@ delphirf_backtest <- function(
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
-    time_limit = NULL, real_reference_dates_only = FALSE, ...) {
+    time_limit = NULL, real_reference_dates_only = FALSE, log1p_scale = NULL, ...) {
   value_type <- match.arg(value_type)
+  log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
   temporal_resol <- match.arg(temporal_resol)
   model_backend <- match.arg(model_backend)
   dots <- list(...)
@@ -246,7 +250,7 @@ delphirf_backtest <- function(
   if (!length(test_dates)) stop("test_dates must contain at least one date.",
                                 call. = FALSE)
   test_dates <- sort(unique(test_dates))
-  archive <- validate_archive(data, value_col, refd_col, lag_col)
+  archive <- validate_archive(data, value_col, value_type, refd_col, lag_col)
   archive_end <- max(archive$report_date)
   if (any(test_dates > archive_end)) {
     stop("test_dates cannot be later than the latest report date in data (",
@@ -264,5 +268,5 @@ delphirf_backtest <- function(
     real_reference_dates_only = real_reference_dates_only, model_save_dir = model_save_dir,
     training_days = training_days, genuine_training = genuine_training,
     genuine_testing = genuine_testing, model_backend = model_backend,
-    time_limit = time_limit, dots = dots)
+    time_limit = time_limit, log1p_scale = log1p_scale, dots = dots)
 }

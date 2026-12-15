@@ -113,10 +113,11 @@ test_that("testing prediction column exponentiation", {
     predicted_tau0.1_working = c(0, 1, 1),
     predicted_tau0.5_working = c(2, 0, 1)
   )
-  expect_equal(expected, exponentiate_preds(input, c(0.1, 0.5), working_scale = "log_value"))
-  expect_error(exponentiate_preds(input, c(0.1, 0.5)), "working_scale")
-  expect_error(exponentiate_preds(input, c(0.1, 0.5), working_scale = "log"),
-               "working_scale must be")
+  expect_equal(expected, exponentiate_preds(input, c(0.1, 0.5)))
+  expect_error(exponentiate_preds(input, c(0.1, 0.5), log1p_scale = 0), "log1p_scale must be")
+  expect_error(exponentiate_preds(input, c(0.1, 0.5), log1p_scale = c(1, 2)), "log1p_scale must be")
+  expect_error(exponentiate_preds(input, c(0.1, 0.5), upper_bound = -1), "upper_bound must be")
+  expect_error(exponentiate_preds(input, c(0.1, 0.5), upper_bound = c(1, 1)), "upper_bound must be")
 
 
   # Realistic test df
@@ -130,25 +131,29 @@ test_that("testing prediction column exponentiation", {
   expected <- test_data
   for (col_name in pred_cols){
     expected[[paste0(col_name, "_working")]] <- test_data[[col_name]]
-    expected[[col_name]] <- exp(test_data[[col_name]]) - 1
+    # Counts are clamped below at zero.
+    expected[[col_name]] <- pmax(exp(test_data[[col_name]]) - 1, 0)
   }
 
-  result <- exponentiate_preds(test_data, TAUS, working_scale = "log_value")
+  result <- exponentiate_preds(test_data, TAUS)
   expect_equal(result, expected)
 
-  ratio_result <- exponentiate_preds(
-    input, c(0.1, 0.5), working_scale = "log_ratio"
+  # Fractions: a * expm1(z), clamped to [0, 1].
+  fraction_input <- data.frame(predicted_tau0.1 = log1p(c(0.001, 0.3, 0.9) / 0.01),
+                               predicted_tau0.5 = c(log1p(49), log1p(200), -1))
+  fraction_result <- exponentiate_preds(
+    fraction_input, c(0.1, 0.5), log1p_scale = 0.01, upper_bound = 1
   )
-  expect_equal(
-    ratio_result$predicted_tau0.1,
-    exp(input$predicted_tau0.1)
+  expect_equal(fraction_result$predicted_tau0.1, c(0.001, 0.3, 0.9))
+  expect_equal(fraction_result$predicted_tau0.5, c(0.49, 1, 0))
+  expect_equal(fraction_result$predicted_tau0.1_working, fraction_input$predicted_tau0.1)
+  expect_equal(fraction_result$predicted_tau0.5_working, fraction_input$predicted_tau0.5)
+
+  # Counts: a * expm1(z), clamped below at zero only.
+  count_result <- exponentiate_preds(
+    data.frame(predicted_tau0.5 = c(-1, 0, log1p(499))), 0.5, log1p_scale = 2
   )
-  expect_equal(
-    ratio_result$predicted_tau0.5,
-    exp(input$predicted_tau0.5)
-  )
-  expect_equal(ratio_result$predicted_tau0.1_working, input$predicted_tau0.1)
-  expect_equal(ratio_result$predicted_tau0.5_working, input$predicted_tau0.5)
+  expect_equal(count_result$predicted_tau0.5, c(0, 0, 998))
 })
 
 test_that("testing generating or loading the model", {
@@ -286,7 +291,7 @@ test_that("duplicate quantile levels are fitted and predicted only once", {
   )
   result <- get_prediction(
     test_data, taus = c(0.5, 0.1, 0.5, 0.1),
-    covariates = c("first", "second"), response = "response", obj = fit
+    covariates = c("first", "second"), obj = fit
   )
   expect_equal(
     grep("^predicted_tau", names(result), value = TRUE),
@@ -377,10 +382,10 @@ test_that("testing making predictions", {
   obj <- get_model(model_file_name, train_data, covariates, response, tau,
                    lambda, gamma, "glpk", train_models=TRUE)
 
-  expect_error(get_prediction(test_data, tau, covariates, response, NULL),
+  expect_error(get_prediction(test_data, tau, covariates, NULL),
                "Model not found. Ensure the model is trained or loaded before prediction.")
 
-  result <- get_prediction(test_data, tau, covariates, response, obj)
+  result <- get_prediction(test_data, tau, covariates, obj)
 
   expect_s3_class(result, "tbl_df")
   expect_true("predicted_tau0.5" %in% colnames(result))
@@ -511,7 +516,6 @@ test_that("revision_forecast with train_models=FALSE loads cached model and prod
     geo              = "pa",
     training_days    = nn_train,
     make_predictions = TRUE,
-    working_scale    = "log_value",
     revision_offset  = FALSE
   )
 
@@ -543,8 +547,7 @@ test_that("revision_forecast without predictions still fits every lambda-gamma m
     smoothed_target = FALSE, params_list = "log_value_7dav",
     lambda = c(0.1, 1), gamma = c(0.1, 1),
     model_save_dir = tmpdir, indicator = "test", signal = "sig",
-    geo = "pa", training_days = nn, working_scale = "log_value",
-    train_models = TRUE, make_predictions = FALSE, revision_offset = FALSE
+    geo = "pa", training_days = nn, train_models = TRUE, make_predictions = FALSE, revision_offset = FALSE
   )
 
   expect_equal(nrow(result), 0L)
@@ -585,7 +588,6 @@ test_that("preprocessed nowcasting trains through the cutoff", {
   result <- delphirf_nowcast_preprocessed(
     df,
     testing_start_date = cutoff,
-    working_scale = "log_value",
     test_lag_groups = 8,
     lag_pad = 0,
     training_days = 30
@@ -625,7 +627,6 @@ test_that("preprocessed nowcasting honors an explicit training end date", {
   result <- delphirf_nowcast_preprocessed(
     df,
     testing_start_date = cutoff,
-    working_scale = "log_value",
     training_end_date = training_end,
     test_lag_groups = 8,
     lag_pad = 0,
@@ -638,8 +639,7 @@ test_that("preprocessed nowcasting honors an explicit training end date", {
   expect_equal(unique(result$received_training_end_date), training_end)
   expect_error(
     delphirf_nowcast_preprocessed(df, testing_start_date = cutoff,
-    working_scale = "log_value",
-             training_end_date = cutoff + 1L),
+    training_end_date = cutoff + 1L),
     "cannot be after the forecast origin"
   )
 })
@@ -654,14 +654,13 @@ test_that("forecast entry points validate the training cutoff", {
   expect_error(
     revision_forecast(
       minimal, minimal[0, ], taus = 0.5,
-      working_scale = "log_value", training_end_date = "not-a-date"
+      training_end_date = "not-a-date"
     ),
     "training_end_date must be empty or one valid date"
   )
   expect_error(
     revision_forecast(
       minimal, minimal[0, ], taus = 0.5,
-      working_scale = "log_value",
       training_end_date = c("2024-01-01", "2024-01-02")
     ),
     "training_end_date must be empty or one valid date"
@@ -669,7 +668,7 @@ test_that("forecast entry points validate the training cutoff", {
   expect_error(
     cv_revision_forecast(
       minimal, test_lag = 1, taus = 0.5,
-      working_scale = "log_value", training_end_date = "not-a-date",
+      training_end_date = "not-a-date",
       genuine_training = FALSE, genuine_testing = FALSE
     ),
     "training_end_date must be empty or one valid date"
@@ -700,14 +699,13 @@ test_that("cross-validation respects its training window", {
         train_data$target_date
       seen$validation_target_dates[[length(seen$validation_target_dates) + 1L]] <-
         test_data$target_date
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
 
   cv_revision_forecast(
-    df, test_lag = 8L, taus = 0.5, working_scale = "log_value",
-    lambda_candidates = 0.1, gamma_candidates = 0.1,
+    df, test_lag = 8L, taus = 0.5, lambda_candidates = 0.1, gamma_candidates = 0.1,
     lag_pad_candidates = 0, n_folds = 2,
     training_end_date = training_end, training_days = 10,
     genuine_training = FALSE, genuine_testing = FALSE
@@ -743,30 +741,34 @@ test_that("get_prediction returns monotone quantiles", {
     },
     .package = "DelphiRF"
   )
-  result <- get_prediction(test_data, c(.1, .2, .5, .8, .9), "x", "truth",
-                           fake_model, make_evaluation = FALSE)
+  result <- get_prediction(test_data, c(.1, .2, .5, .8, .9), "x", fake_model)
   expect_equal(as.numeric(result[1, paste0("predicted_tau", c(.1,.2,.5,.8,.9))]),
                c(0.1, 0.2, 0.3, 0.4, 0.9))
 })
 
-test_that("forecasts carry WIS on both the working and the reporting scale", {
+test_that("forecasts carry WIS only on the reporting scale", {
   cache <- tempfile("wis-cache-")
   on.exit(unlink(cache, recursive = TRUE))
   train <- single_lag_train(60, seed = 3, level = 5)
   test <- train[1:5, ]
   taus <- c(0.1, 0.5, 0.9)
-  for (scale in c("log_value", "log_ratio")) {
+  # One value column (no upper bound) and a two-column fraction (bounded by 1).
+  for (scale in list(list(shift = 1, bound = NA_real_), list(shift = 0.01, bound = 1))) {
+    train$upper_bound <- scale$bound
+    test$upper_bound <- scale$bound
     result <- revision_forecast(train, test, taus = taus, smoothed_target = FALSE,
-                                params_list = "log_value_7dav", working_scale = scale,
+                                params_list = "log_value_7dav", log1p_scale = scale$shift,
                                 model_save_dir = cache, revision_offset = FALSE)
     expect_false("wis" %in% names(result))
     working <- as.matrix(result[paste0("predicted_tau", taus, "_working")])
     reporting <- as.matrix(result[paste0("predicted_tau", taus)])
-    truth <- result$log_value_target
-    truth_reporting <- if (scale == "log_value") exp(truth) - 1 else exp(truth)
+    truth_reporting <- pmax(scale$shift * expm1(result$log_value_target), 0)
+    if (!is.na(scale$bound)) truth_reporting <- pmin(truth_reporting, scale$bound)
+    expect_equal(reporting, pmin(pmax(scale$shift * expm1(working), 0),
+                                 if (is.na(scale$bound)) Inf else scale$bound),
+                 ignore_attr = TRUE)
+    expect_false("wis_working" %in% names(result))
     for (i in seq_len(nrow(result))) {
-      expect_equal(result$wis_working[i],
-                   weighted_interval_score(taus, working[i, ] - truth[i]))
       expect_equal(result$wis_reporting[i],
                    weighted_interval_score(taus, reporting[i, ] - truth_reporting[i]))
     }
@@ -780,8 +782,7 @@ test_that("a group whose test rows all lack predictors returns no forecasts", {
   test <- train[1:3, ]
   test$log_value_7dav <- NA_real_
   result <- revision_forecast(train, test, taus = c(0.1, 0.5, 0.9), smoothed_target = FALSE,
-                              params_list = "log_value_7dav", working_scale = "log_value",
-                              model_save_dir = cache, revision_offset = FALSE)
+                              params_list = "log_value_7dav", model_save_dir = cache, revision_offset = FALSE)
   expect_equal(nrow(result), 0L)
   # The model is still fitted and saved for this group.
   expect_length(list.files(cache, pattern = "[.]rds$", recursive = TRUE), 1L)
@@ -798,12 +799,11 @@ test_that("cross-validation writes fold models to a temporary directory", {
     revision_forecast = function(train_data, test_data, model_save_dir, ...) {
       seen$dir <- model_save_dir
       dir.create(model_save_dir, recursive = TRUE, showWarnings = FALSE)
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
-  cv_revision_forecast(df, test_lag = 8L, taus = 0.5, working_scale = "log_value",
-                       lambda_candidates = 0.1, gamma_candidates = 0.1,
+  cv_revision_forecast(df, test_lag = 8L, taus = 0.5, lambda_candidates = 0.1, gamma_candidates = 0.1,
                        lag_pad_candidates = 0, n_folds = 2,
                        genuine_training = FALSE, genuine_testing = FALSE)
   expect_true(startsWith(normalizePath(dirname(seen$dir)), normalizePath(tempdir())))
@@ -828,8 +828,7 @@ test_that("cross-validation assigns balanced folds from eligible test-lag rows",
   run_cv <- function(input) {
     seen$calls <- list()
     cv_revision_forecast(
-      input, test_lag = 7L, taus = 0.5, working_scale = "log_value",
-      lambda_candidates = 0.1, gamma_candidates = 0.1,
+      input, test_lag = 7L, taus = 0.5, lambda_candidates = 0.1, gamma_candidates = 0.1,
       lag_pad_candidates = 1L, n_folds = 5,
       genuine_training = FALSE, genuine_testing = TRUE
     )
@@ -842,7 +841,7 @@ test_that("cross-validation assigns balanced folds from eligible test-lag rows",
         train = train_data,
         validation = test_data
       )
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
@@ -886,15 +885,14 @@ test_that("cross-validation handles fewer eligible rows than requested folds", {
     revision_forecast = function(train_data, test_data, ...) {
       calls <<- calls + 1L
       expect_equal(nrow(test_data), 1L)
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
 
   expect_warning(
     cv_revision_forecast(
-      df, test_lag = 7L, taus = 0.5, working_scale = "log_value",
-      lambda_candidates = 0.1, gamma_candidates = 0.1,
+      df, test_lag = 7L, taus = 0.5, lambda_candidates = 0.1, gamma_candidates = 0.1,
       lag_pad_candidates = 0L, n_folds = 5,
       genuine_training = FALSE, genuine_testing = TRUE
     ),
@@ -905,15 +903,44 @@ test_that("cross-validation handles fewer eligible rows than requested folds", {
   df$genuine_event <- FALSE
   expect_warning(
     result <- cv_revision_forecast(
-      df, test_lag = 7L, taus = 0.5, working_scale = "log_value",
-      lambda_candidates = 0.1, gamma_candidates = 0.1,
+      df, test_lag = 7L, taus = 0.5, lambda_candidates = 0.1, gamma_candidates = 0.1,
       lag_pad_candidates = 0L, n_folds = 5,
       genuine_training = FALSE, genuine_testing = TRUE
     ),
     "No rows are eligible"
   )
-  expect_true(is.na(result$scores$mean_wis_working))
+  expect_true(is.na(result$scores$mean_wis_reporting))
   expect_equal(calls, 3L)
+})
+
+test_that("cross-validation supports all-row and equal-location aggregation", {
+  df <- data.frame(
+    reference_date = as.Date("2024-01-01") + 0:19,
+    report_date = as.Date("2024-01-08") + 0:19,
+    target_date = as.Date("2024-01-08") + 0:19,
+    lag = 7L,
+    geo_value = c(rep("large", 15), rep("small", 5))
+  )
+  local_mocked_bindings(
+    revision_forecast = function(train_data, test_data, ...) {
+      data.frame(
+        geo_value = test_data$geo_value,
+        wis_reporting = ifelse(test_data$geo_value == "large", 1, 10)
+      )
+    },
+    .package = "DelphiRF"
+  )
+  run <- function(aggregation) cv_revision_forecast(
+    df, test_lag = 7L, taus = 0.5,
+    lambda_candidates = 0.1, gamma_candidates = 0.1,
+    lag_pad_candidates = 0L, n_folds = 2,
+    genuine_training = FALSE, genuine_testing = FALSE,
+    score_aggregation = aggregation
+  )$scores$mean_wis_reporting
+
+  expect_equal(run("all_rows"), 3.25)
+  expect_equal(run("equal_locations"), 5.5)
+  expect_error(run("unknown"), "should be one of")
 })
 
 test_that("training rows whose target matures after the training end date are dropped", {
@@ -924,8 +951,7 @@ test_that("training rows whose target matures after the training end date are dr
   end <- train$reference_date[30]
   fit_once <- function(data) {
     revision_forecast(data, data[1:2, ], taus = 0.5, smoothed_target = FALSE,
-                      params_list = "log_value_7dav", working_scale = "log_value",
-                      training_end_date = as.character(end), model_save_dir = cache,
+                      params_list = "log_value_7dav", training_end_date = as.character(end), model_save_dir = cache,
                       make_predictions = FALSE, revision_offset = FALSE)
     path <- list.files(cache, pattern = "[.]rds$", full.names = TRUE, recursive = TRUE)
     model <- readRDS(path)
@@ -945,7 +971,7 @@ test_that("training rows whose target matures after the training end date are dr
 
   expect_error(revision_forecast(train[setdiff(names(train), "target_date")], train[1:2, ],
                                  taus = 0.5, params_list = "log_value_7dav",
-                                 working_scale = "log_value", model_save_dir = cache),
+                                 model_save_dir = cache),
                "target_date")
 })
 
@@ -958,8 +984,7 @@ test_that("a constant training response is fitted and saved like any other", {
   test$log_value_7dav[2] <- NA
   result <- revision_forecast(train, test, taus = c(0.1, 0.5, 0.9), smoothed_target = FALSE,
                               params_list = "log_value_7dav", lambda = c(0.1, 1),
-                              gamma = c(0.1, 1), working_scale = "log_value",
-                              model_save_dir = cache, revision_offset = FALSE)
+                              gamma = c(0.1, 1), model_save_dir = cache, revision_offset = FALSE)
   # One forecast set per lambda-gamma pair, for the rows with every predictor.
   expect_setequal(paste(result$lambda, result$gamma),
                   c("0.1 0.1", "0.1 1", "1 0.1", "1 1"))
@@ -1042,4 +1067,166 @@ test_that("other solver errors are still raised", {
   local_mocked_bindings(rq.fit.lasso = function(...) stop("x and y don't match n"),
                         .package = "quantreg")
   expect_error(fit_quantreg_lasso(d$x, d$y, taus = 0.5), "don't match")
+})
+
+test_that("locations pooled on their own scales are returned with each row's scale", {
+  cache <- tempfile("pooled-scale-")
+  on.exit(unlink(cache, recursive = TRUE))
+  set.seed(5)
+  nn <- 40
+  dates <- seq(as.Date("2021-01-01"), by = "day", length.out = nn)
+  one <- function(geo, shift) {
+    data.frame(geo_value = geo, reference_date = dates, report_date = dates + 3L,
+               target_date = dates + 3L, lag = 3L, log_value_7dav = rnorm(nn, 1),
+               log_value_target = rnorm(nn, 1), value_7dav_diff = runif(nn),
+               value_slope_diff = runif(nn), log1p_scale = shift)
+  }
+  train <- rbind(one("a", 10), one("b", 1000))
+  test <- train[c(1:3, nn + 1:3), ]
+  result <- revision_forecast(train, test, taus = c(0.1, 0.5, 0.9), smoothed_target = FALSE,
+                              params_list = "log_value_7dav", model_save_dir = cache,
+                              revision_offset = FALSE)
+  expect_equal(result$log1p_scale, rep(c(10, 1000), each = 3))
+  expect_equal(result$predicted_tau0.5,
+               pmax(result$log1p_scale * expm1(result$predicted_tau0.5_working), 0))
+  truth <- pmax(result$log1p_scale * expm1(result$log_value_target), 0)
+  working <- as.matrix(result[paste0("predicted_tau", c(0.1, 0.5, 0.9))])
+  expect_equal(result$wis_reporting[4],
+               weighted_interval_score(c(0.1, 0.5, 0.9), working[4, ] - truth[4]))
+  # A single requested scale must match the data.
+  expect_error(revision_forecast(train, test, taus = 0.5, smoothed_target = FALSE,
+                                 params_list = "log_value_7dav", model_save_dir = cache,
+                                 revision_offset = FALSE, log1p_scale = 10),
+               "differs from the log1p_scale")
+})
+
+test_that("one value column is unbounded above and a two-column fraction stays in [0, 1]", {
+  z <- log1p(c(-0.5, 0, 0.5, 6, 200))       # working values, a = 1
+  input <- data.frame(predicted_tau0.5 = z)
+  expect_equal(exponentiate_preds(input, 0.5)$predicted_tau0.5, c(0, 0, 0.5, 6, 200))
+  expect_equal(exponentiate_preds(input, 0.5, upper_bound = 1)$predicted_tau0.5, c(0, 0, 0.5, 1, 1))
+  # One bound per row: NA leaves that row unbounded.
+  expect_equal(exponentiate_preds(input, 0.5, upper_bound = c(1, 1, NA, NA, 1))$predicted_tau0.5,
+               c(0, 0, 0.5, 6, 1))
+})
+
+test_that("a percentage series is forecast and scored on its own scale end to end", {
+  cache <- tempfile("pct-cache-")
+  on.exit(unlink(cache, recursive = TRUE))
+  set.seed(8)
+  dates <- seq(as.Date("2024-01-01"), by = "day", length.out = 400)
+  raw <- do.call(rbind, lapply(seq_along(dates), function(i) {
+    level <- 3 + 2.5 * sin(i / 30)                 # an NSSP-like percentage, 0.5 to 5.5
+    data.frame(reference_date = dates[i], lag = 0:20,
+               value = level * (1 - 0.4 * exp(-(0:20) / 3)))
+  }))
+  prepared <- data_preprocessing(raw, "value", "reference_date", "lag", ref_lag = 14,
+                                 lagged_term_list = c(1, 7), smoothed = TRUE)
+  expect_gt(max(prepared$value_raw), 5)
+  expect_true(all(is.na(prepared$upper_bound)))
+  result <- suppressMessages(delphirf_nowcast_preprocessed(
+    prepared, testing_start_date = dates[300], test_lag_groups = c("1", "5"), lag_pad = 1,
+    training_days = 200, taus = c(0.1, 0.5, 0.9), smoothed_target = TRUE,
+    model_save_dir = cache))
+  expect_gt(nrow(result), 0)
+  # Predictions, truth and WIS stay on the percentage scale: nothing is capped at 1.
+  expect_gt(max(result$predicted_tau0.5), 1)
+  expect_equal(result$predicted_tau0.5,
+               pmax(result$log1p_scale * expm1(result$predicted_tau0.5_working), 0))
+  scored <- result[!is.na(result$log_value_target_7dav), ]
+  truth <- scored$log1p_scale * expm1(scored$log_value_target_7dav)
+  expect_gt(max(truth), 1)
+  reporting <- as.matrix(scored[paste0("predicted_tau", c(0.1, 0.5, 0.9))])
+  expect_equal(scored$wis_reporting,
+               vapply(seq_len(nrow(scored)), function(i) {
+                 weighted_interval_score(c(0.1, 0.5, 0.9), reporting[i, ] - truth[i])
+               }, numeric(1)))
+})
+
+test_that("a two-column fraction is forecast in [0, 1] and inverted on its own scale", {
+  cache <- tempfile("frac-cache-")
+  on.exit(unlink(cache, recursive = TRUE))
+  dates <- seq(as.Date("2024-01-01"), by = "day", length.out = 300)
+  raw <- do.call(rbind, lapply(seq_along(dates), function(i) {
+    denominator <- 1000 + 10 * (i %% 7)
+    data.frame(reference_date = dates[i], lag = 0:20,
+               numerator = round(denominator * 0.05 * (1 + 0.5 * sin(i / 25)) *
+                                   (1 - 0.3 * exp(-(0:20) / 3))),
+               denominator = round(denominator * (1 - 0.2 * exp(-(0:20) / 4))))
+  }))
+  prepared <- suppressWarnings(data_preprocessing(
+    raw, c("numerator", "denominator"), "reference_date", "lag",
+    ref_lag = 14, suffixes = c("_num", "_den"), value_type = "fraction",
+    lagged_term_list = c(1, 7), smoothed = TRUE))
+  expect_true(all(prepared$upper_bound == 1))
+  expect_equal(prepared$value_raw,
+               prepared$value_raw_num / pmax(prepared$value_raw_den, prepared$value_raw_num, 1))
+  expect_equal(prepared$log_value_raw, log1p(prepared$value_raw / prepared$log1p_scale))
+  result <- suppressMessages(delphirf_nowcast_preprocessed(
+    prepared, testing_start_date = dates[250], test_lag_groups = c("1", "5"), lag_pad = 1,
+    training_days = 150, taus = c(0.1, 0.5, 0.9), smoothed_target = TRUE,
+    model_save_dir = cache))
+  expect_gt(nrow(result), 0)
+  predictions <- unlist(result[paste0("predicted_tau", c(0.1, 0.5, 0.9))])
+  expect_true(all(predictions >= 0 & predictions <= 1))
+  expect_equal(result$predicted_tau0.5,
+               pmin(pmax(result$log1p_scale * expm1(result$predicted_tau0.5_working), 0), 1))
+})
+
+test_that("changing the scale a invalidates cached models", {
+  cache <- tempfile("scale-cache-")
+  on.exit(unlink(cache, recursive = TRUE))
+  dates <- seq(as.Date("2024-01-01"), by = "day", length.out = 300)
+  raw <- do.call(rbind, lapply(seq_along(dates), function(i) {
+    level <- 3 + 2.5 * sin(i / 30)
+    data.frame(reference_date = dates[i], lag = 0:10,
+               value = level * (1 - 0.4 * exp(-(0:10) / 3)))
+  }))
+  run <- function(a, train_models) {
+    prepared <- data_preprocessing(raw, "value", "reference_date", "lag", ref_lag = 7,
+                                   lagged_term_list = c(1, 7), smoothed = TRUE, log1p_scale = a)
+    suppressMessages(delphirf_nowcast_preprocessed(
+      prepared, testing_start_date = dates[250], test_lag_groups = "1", lag_pad = 1,
+      training_days = 150, taus = 0.5, smoothed_target = TRUE, log1p_scale = a,
+      model_save_dir = cache, train_models = train_models))
+  }
+  first <- run(1, TRUE)
+  model_files <- list.files(cache, pattern = "[.]rds$", recursive = TRUE, full.names = TRUE)
+  n_files <- length(model_files)
+  expect_gt(n_files, 0)
+  expect_identical(attr(readRDS(model_files[[1]]), "fit_contract")$log1p_scale, 1)
+  # Same scale: the cached model is found and loaded, no warning.
+  expect_no_warning(again <- run(1, FALSE))
+  expect_equal(again$predicted_tau0.5, first$predicted_tau0.5)
+  expect_equal(length(list.files(cache, recursive = TRUE)), n_files)
+  # Another scale changes the transformed predictors and response, so the
+  # model's fitting contract differs: no cached model matches and it is refit.
+  expect_warning(other <- run(10, FALSE), "does not exist; training new model")
+  expect_gt(length(list.files(cache, recursive = TRUE)), n_files)
+  expect_equal(other$predicted_tau0.5, run(10, TRUE)$predicted_tau0.5)
+})
+
+test_that("forecast-only rows must use a scale represented in model training", {
+  train <- single_lag_train(20, seed = 17)
+  test <- train[1:2, ]
+  train$log1p_scale <- 1
+  test$log1p_scale <- 2
+  expect_error(
+    revision_forecast(train, test, taus = 0.5, smoothed_target = FALSE,
+                      params_list = "log_value_7dav", revision_offset = FALSE),
+    "test data's log1p_scale"
+  )
+})
+
+test_that("a location is checked against its own training scale; a new location may have any", {
+  train <- data.frame(geo_value = rep(c("a", "b"), each = 3), log1p_scale = rep(c(10, 250), each = 3))
+  # A pooled fit may serve a location with no training rows, on its own scale.
+  expect_silent(check_forecast_log1p_scales(NULL, train, data.frame(geo_value = "c", log1p_scale = 40)))
+  expect_silent(check_forecast_log1p_scales(NULL, train, data.frame(geo_value = "b", log1p_scale = 250)))
+  # A trained location on another scale, even one used by another location, is refused.
+  expect_error(check_forecast_log1p_scales(NULL, train, data.frame(geo_value = "a", log1p_scale = 250)),
+               "test data's log1p_scale")
+  # One fixed scale, or no rows, needs no check.
+  expect_silent(check_forecast_log1p_scales(5, train, data.frame(geo_value = "a", log1p_scale = 5)))
+  expect_silent(check_forecast_log1p_scales(NULL, train[0, ], data.frame(geo_value = "a", log1p_scale = 1)))
 })
