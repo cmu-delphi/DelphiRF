@@ -57,9 +57,9 @@ model cache filenames.}
 
 \item{geo}{Location label. Used only in the model cache file name.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}. Counts use only the first
-\code{value_col}. Fractions use one supplied ratio/percentage column directly,
-or the first two columns as numerator and denominator.}
+\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract used to
+prepare the data. In these low-level functions it labels the model cache
+path; it does not reinterpret the already prepared values.}
 
 \item{test_lag_group}{Label of the test lag group: one lag, such as
 \code{"3"}, or a range, such as \code{"15-21"}. It is used in the model cache file

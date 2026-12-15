@@ -813,25 +813,20 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     }
   }
   # A two-column bound applies to the derived fractions, never to numerator or
-  # denominator separately. Single-column values were bounded before any
-  # target or feature construction, so their derived columns already inherit
-  # the bound (pmin below is only a numerical safeguard for either path).
-  if (!is.na(value_bound)) {
+  # denominator separately. Single-column values were already bounded before
+  # target and feature construction, so they need no second clipping pass.
+  if (length(value_col) > 1L && !is.na(value_bound)) {
     bounded_cols <- intersect(
       c("value_raw", "value_7dav", "value_target", "value_target_7dav",
         paste0("value_7dav_lag", lagged_term_list),
         paste0("value_7dav_start_lag", lagged_term_list)),
       colnames(merged_df))
-    # For a fraction, count derived raw reports over retained input episodes.
-    # A single-column warning was already issued at the early clipping point.
-    if (length(value_col) > 1L) {
-      reported <- combine_fraction(df[[value_col[1]]], df[[value_col[2]]])
-      above <- sum(reported > value_bound, na.rm = TRUE)
-      if (above) {
-        warning(sprintf(paste0(
-          "%d reported fraction(s) above upper_bound = %s were capped before ",
-          "the log1p transformation."), above, format(value_bound)), call. = FALSE)
-      }
+    reported <- combine_fraction(df[[value_col[1]]], df[[value_col[2]]])
+    above <- sum(reported > value_bound, na.rm = TRUE)
+    if (above) {
+      warning(sprintf(paste0(
+        "%d reported fraction(s) above upper_bound = %s were capped before ",
+        "the log1p transformation."), above, format(value_bound)), call. = FALSE)
     }
     for (col in bounded_cols) merged_df[[col]] <- pmin(merged_df[[col]], value_bound)
   }

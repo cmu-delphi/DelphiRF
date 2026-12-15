@@ -69,8 +69,6 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   save_models <- match.arg(save_models)
   log1p_scale <- resolve_log1p_scale(log1p_scale, train_data, test_data)
-  check_forecast_log1p_scales(log1p_scale, train_data, test_data)
-  check_forecast_upper_bounds(train_data, test_data)
   if (!is.list(specs)) stop("specs must be a list of specs.")
   train_data <- as.data.frame(train_data)
   test_data <- as.data.frame(test_data)
@@ -131,12 +129,23 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     # Only the columns the fit reads (model columns, and those of the fitting
     # contract); values are the same as subsetting every column.
     train <- train_data[rows, intersect(names(train_data), unique(c(
-      FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset, contract_cols,
+      "geo_value", FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset, contract_cols,
       if (is.null(log1p_scale)) "log1p_scale", "upper_bound"))),
       drop = FALSE]
     rownames(train) <- NULL
     fit_contract <- forecast_fit_contract(train, end_date, training_days,
                                           test_lag_group, temporal_resol, log1p_scale)
+
+    test <- test_data[as.integer(spec$test_rows), intersect(names(test_data), unique(c(
+      "geo_value", FIT_BASIC_COLS, params_list, response, offset,
+      intersect(c(if (is.null(log1p_scale)) "log1p_scale", "upper_bound"), names(test_data))))),
+      drop = FALSE]
+    rownames(test) <- NULL
+    # Compatibility is a property of this fit, not of the full frames shared
+    # by every spec. In particular, a pooled fit may serve a location that has
+    # training rows elsewhere in the batch but none in this spec.
+    check_forecast_log1p_scales(log1p_scale, train, test)
+    check_forecast_upper_bounds(train, test)
 
     train <- complete_training_rows(train, params_list, response, offset)
     if (!nrow(train)) {
@@ -145,12 +154,6 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
         geo, test_lag_group))
       return(list(result = tibble::tibble(), bundled = list()))
     }
-
-    test <- test_data[as.integer(spec$test_rows), intersect(names(test_data), unique(c(
-      "geo_value", FIT_BASIC_COLS, params_list, response, offset,
-      intersect(c(if (is.null(log1p_scale)) "log1p_scale", "upper_bound"), names(test_data))))),
-      drop = FALSE]
-    rownames(test) <- NULL
     selected_test <- forecast_test_rows(test, params_list, response, offset, spec_predict,
                                         geo, test_lag_group, log1p_scale)
     test <- selected_test$test

@@ -1,3 +1,3 @@
-#' @param value_type `"count"` or `"fraction"`. Counts use only the first
-#'   `value_col`. Fractions use one supplied ratio/percentage column directly,
-#'   or the first two columns as numerator and denominator.
+#' @param value_type `"count"` or `"fraction"`, matching the contract used to
+#'   prepare the data. In these low-level functions it labels the model cache
+#'   path; it does not reinterpret the already prepared values.

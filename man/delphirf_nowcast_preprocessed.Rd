@@ -92,9 +92,9 @@ backend.}
 
 \item{geo}{Location label. Used only in the model cache file name.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}. Counts use only the first
-\code{value_col}. Fractions use one supplied ratio/percentage column directly,
-or the first two columns as numerator and denominator.}
+\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract used to
+prepare the data. In these low-level functions it labels the model cache
+path; it does not reinterpret the already prepared values.}
 
 \item{log1p_scale}{Scale \code{a} of the working-scale transformation
 \code{z = log1p(x / a)}. \code{NULL} (default) is adaptive at the forecast origin;

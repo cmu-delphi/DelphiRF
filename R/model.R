@@ -329,18 +329,16 @@ check_upper_bound <- function(upper_bound, n) {
 # (no bound), or one positive number.
 check_upper_bound_arg <- function(upper_bound) {
   if (is.null(upper_bound)) return(NULL)
-  bare_na <- is.logical(upper_bound) && length(upper_bound) == 1L && is.na(upper_bound)
-  numeric_storage <- (is.integer(upper_bound) || is.double(upper_bound)) &&
-    !is.object(upper_bound)
-  numeric_na <- numeric_storage && length(upper_bound) == 1L &&
-    is.na(upper_bound) && !is.nan(upper_bound)
-  positive <- numeric_storage && length(upper_bound) == 1L &&
-    is.finite(upper_bound) && upper_bound > 0
-  if (!(bare_na || numeric_na || positive)) {
+  if (length(upper_bound) != 1L) {
     stop("upper_bound must be NULL (1 for two value columns, none for one), NA (no bound) ",
          "or one finite positive number.", call. = FALSE)
   }
-  as.numeric(upper_bound)
+  tryCatch(
+    check_upper_bound(upper_bound, 1L),
+    error = function(e) stop(
+      "upper_bound must be NULL (1 for two value columns, none for one), NA (no bound) ",
+      "or one finite positive number.", call. = FALSE)
+  )
 }
 
 # The upper bound of each row of `data`: its `upper_bound` column, which

@@ -95,11 +95,12 @@ zero-filled reference dates in between are then not forecast. \code{FALSE}
 per-location, per-origin scale; a positive number fixes it.}
 
 \item{upper_bound}{Upper bound of the values and predictions on the
-reporting scale, passed to \code{\link[=data_preprocessing]{data_preprocessing()}}: values above it are
-capped before the log1p transformation, and predicted quantiles after the
-inverse. \code{NULL} (default) is 1 for two value columns and none for one; a
-positive number (for example \code{100} for a percentage) or \code{NA} (no bound)
-overrides it.}
+reporting scale, passed to \code{\link[=data_preprocessing]{data_preprocessing()}}. For one value column,
+values above it are capped before target and feature construction; for two
+columns, it applies to the derived fraction. Predicted quantiles are capped
+after the inverse transformation. \code{NULL} (default) is 1 for two value
+columns and none for one; a positive number (for example \code{100} for a
+percentage) or \code{NA} (no bound) overrides it.}
 
 \item{...}{Additional modeling arguments accepted by
 \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}}, such as \code{taus}, \code{test_lag_groups},

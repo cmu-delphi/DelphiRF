@@ -133,13 +133,13 @@ both reference and report dates. Automatic model construction uses
 Monday through Saturday and omits Sunday from each set as the baseline
 category.
 
-### Value Types and Modeling Scale
+### Value types and modeling scale
 
-DelphiRF supports both count and fraction data through the `value_type` and `value_col` arguments.
+DelphiRF supports count and fraction data through `value_type` and `value_col`.
 
 **Count data (`value_type = "count"`)**
 
-Specify a single value column containing the observed counts, for example:
+Provide one observed-value column:
 
 ```r
 value_type = "count"
@@ -148,83 +148,86 @@ value_col = "confirmed_case_7d_avg"
 
 **Fraction data (`value_type = "fraction"`)**
 
-Fraction data can be supplied in two ways:
-
-- A single column containing a precomputed ratio or percentage.
-- Two columns containing the numerator and denominator, respectively.
-
-For example:
+Provide either one precomputed ratio or percentage column, or two columns
+containing the numerator and denominator:
 
 ```r
 value_type = "fraction"
 value_col = "percent_positive"
 ```
 
-or
+or let DelphiRF construct the fraction:
 
 ```r
 value_type = "fraction"
 value_col = c("positive_tests", "total_tests")
 ```
 
-When numerator and denominator columns are supplied, DelphiRF constructs the 7-day averages, lagged predictors, and target values separately for each component before computing the corresponding fraction as
+When two columns are supplied, DelphiRF constructs their 7-day averages,
+lagged predictors, and targets separately before computing
 
-<p align="center">
-  <i>x</i> = <i>n</i> / max(<i>d</i>, <i>n</i>, 1),
-</p>
+```text
+x = numerator / max(denominator, numerator, 1)
+```
 
-where *n* and *d* denote the processed numerator and denominator. This ensures that the constructed fractions lie between 0 and 1 and avoids division by zero. When a precomputed ratio or percentage is supplied, its original units are preserved.
-
-For count data, only the first value column is used. For fraction data, at most two value columns are used. Additional columns are ignored with a warning. Negative input values are treated as missing values (`NA`).
+This keeps the constructed fraction between 0 and 1 and avoids division by
+zero. A one-column ratio or percentage keeps its original units. Count data use
+only the first value column, and fraction data use at most two. Additional
+columns are ignored with a warning. Negative input values are treated as
+missing (`NA`).
 
 #### Modeling scale
 
-For both count and fraction data, DelphiRF applies a scaled logarithmic transformation:
+For both value types, DelphiRF models
 
-<p align="center">
-  <i>z</i> = log(1 + <i>x</i> / <i>a</i>)
-</p>
+```text
+z = log1p(x / a)
+```
 
-where *x* is the value on the original reporting scale and *a* is a positive scaling parameter.
-
-By default, *a* is determined adaptively for each location and forecast origin using the median of strictly positive values reported on or before that origin. This makes the transformation responsive to the magnitude of the data while preventing information from future releases from entering the model.
-
-Users can instead specify a fixed scaling parameter, for example:
+where `x` is on the original reporting scale and `a` is positive. By default,
+`a` is the median positive value available for each location at each forecast
+origin, so future releases are not used. To use a fixed scale instead, set for
+example:
 
 ```r
 log1p_scale = 1
 ```
 
-Setting `log1p_scale = 1` gives the standard `log1p(x)` transformation.
+This gives the standard `log1p(x)` transformation.
 
 #### Value range
 
-Values and predictions are kept within the range the data can take: they are never negative, and they never exceed the upper limit given by `upper_bound`. Fractions built from numerator and denominator columns are limited to 1 by default; a single value column has no upper limit unless one is given, for example
+Predictions are never negative. Use `upper_bound` when the measure also has a
+known maximum. Two-column fractions default to `upper_bound = 1`; a single
+value column has no upper limit by default. For percentages recorded from 0 to
+100, use:
 
 ```r
 upper_bound = 100
 ```
 
-for data reported as percentages. For a single value column, reported values above the limit are capped before targets, rolling averages, and lagged features are constructed, with a warning stating how many were capped. For numerator and denominator columns, the limit is applied to the constructed fraction rather than to either component. The same limit is applied to every predicted quantile after the forecasts are transformed back, as described below.
+For a single value column, values above the limit are capped before targets,
+rolling averages, and lagged features are constructed. DelphiRF warns with the
+number of affected reports. For numerator and denominator columns, the limit is
+applied to the constructed fraction rather than either component.
 
 #### Forecasts on the reporting scale
 
-Predicted quantiles are transformed back to the original reporting scale using
+Predicted quantiles are transformed back with
 
-<p align="center">
-  <i>x̂</i> = <i>a</i> [exp(<i>ẑ</i>) − 1],
-</p>
+```text
+x = a * expm1(z)
+```
 
-Every predicted quantile is then kept within the value range: at least 0 and at most the upper limit, if there is one.
+and constrained to the valid range. These constraints apply to reported and
+predicted values, not to revisions, which may be positive or negative.
 
-These constraints apply only to the predicted values, not to the revisions themselves. Both upward and downward revisions are allowed.
-
-The forecast output includes:
+Forecast output includes:
 
 - `predicted_tau*`: predicted quantiles on the original reporting scale.
-- `predicted_tau*_working`: predicted quantiles on the transformed modeling scale.
-- `log1p_scale`: the scaling parameter used for the transformation.
-- `upper_bound`: the upper limit applied to the predictions (`NA` for none).
+- `predicted_tau*_working`: quantiles on the transformed modeling scale.
+- `log1p_scale`: the transformation scale used for each row.
+- `upper_bound`: the applied upper limit (`NA` for none).
 
 For example, ma\_dph is a count-based dataset containing the 7-day
 moving average of daily reported COVID-19 confirmed cases in MA.
