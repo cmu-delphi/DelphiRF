@@ -101,7 +101,7 @@ structured correctly for modeling. Users are required to specify:
     omitted, DelphiRF builds the lookup internally from each reference
     date’s own first raw report.
 -   `log1p_scale`: An optional positive numeric scaling parameter for the `log1p` transformation. By default, the scale is estimated adaptively for each location and forecast origin using strictly positive values available at that origin. Supply a fixed value to override adaptive scaling.
--   `upper_bound`: An optional upper bound on the reporting-scale predictions. By default it is 1 for numerator and denominator columns and none for one value column. Supply a positive number to set it, for example `upper_bound = 100` for a percentage such as NSSP, or `NA` for no bound.
+-   `upper_bound`: An optional upper limit for the values, on the original reporting scale. By default the limit is 1 for numerator and denominator columns and there is none for a single value column. Supply a positive number to set it, for example `upper_bound = 100` for data reported as percentages, or `NA` for no limit. See *Value range* below.
 
 One requested target lag, `L`, applies to the complete dataset. For a
 reference date `t`, the target matures on `t + L`. If there is no raw
@@ -197,6 +197,16 @@ log1p_scale = 1
 
 Setting `log1p_scale = 1` gives the standard `log1p(x)` transformation.
 
+#### Value range
+
+Values and predictions are kept within the range the data can take: they are never negative, and they never exceed the upper limit given by `upper_bound`. Fractions built from numerator and denominator columns are limited to 1 by default; a single value column has no upper limit unless one is given, for example
+
+```r
+upper_bound = 100
+```
+
+for data reported as percentages. Reported values above the limit are capped at it before the transformation above, with a warning stating how many were capped, so a value outside the possible range does not distort the model. The same limit is applied to every predicted quantile after the forecasts are transformed back, as described below.
+
 #### Forecasts on the reporting scale
 
 Predicted quantiles are transformed back to the original reporting scale using
@@ -205,15 +215,16 @@ Predicted quantiles are transformed back to the original reporting scale using
   <i>x̂</i> = <i>a</i> [exp(<i>ẑ</i>) − 1],
 </p>
 
-The returned predictions are constrained to be nonnegative. For fractions constructed from numerator and denominator columns, predictions are additionally bounded above by 1. The `upper_bound` argument sets another bound, for example `upper_bound = 100` for a percentage, or `NA` for none; it is recorded in the prepared data's `upper_bound` column.
+Every predicted quantile is then kept within the value range: at least 0 and at most the upper limit, if there is one.
 
-These constraints apply only to the final predicted values, not to the revisions themselves. Both upward and downward revisions are allowed.
+These constraints apply only to the predicted values, not to the revisions themselves. Both upward and downward revisions are allowed.
 
 The forecast output includes:
 
 - `predicted_tau*`: predicted quantiles on the original reporting scale.
 - `predicted_tau*_working`: predicted quantiles on the transformed modeling scale.
 - `log1p_scale`: the scaling parameter used for the transformation.
+- `upper_bound`: the upper limit applied to the predictions (`NA` for none).
 
 For example, ma\_dph is a count-based dataset containing the 7-day
 moving average of daily reported COVID-19 confirmed cases in MA.

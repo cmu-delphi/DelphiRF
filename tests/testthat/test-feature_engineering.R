@@ -1018,3 +1018,25 @@ test_that("upper_bound sets the bound of every row, or keeps the structure's def
     expect_error(prep(value_col = "pct", upper_bound = bad), "upper_bound must be")
   }
 })
+
+test_that("values above upper_bound are capped before the log1p transformation", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:1, each = 3),
+                    lag = rep(0:2, 2), pct = c(0.4, 2.5, 5.9, 0, 1.2, 3.3))
+  prep <- function(...) data_preprocessing(raw, "pct", refd_col = "ref_date", lag_col = "lag",
+                                           ref_lag = 3, lagged_term_list = c(1, 7),
+                                           smoothed = TRUE, ...)
+  expect_warning(capped <- prep(log1p_scale = 1, upper_bound = 3),
+                 "2 reported value\\(s\\) above upper_bound = 3 were capped")
+  free <- prep(log1p_scale = 1)
+  expect_equal(capped$value_raw, pmin(free$value_raw, 3))
+  expect_equal(capped$value_target, pmin(free$value_target, 3))
+  expect_equal(capped$log_value_raw, log1p(pmin(free$value_raw, 3)))
+  expect_equal(capped$log_value_target_7dav, log1p(pmin(free$value_target_7dav, 3)))
+  # The adaptive scale is measured from the capped values too.
+  adaptive <- suppressWarnings(prep(upper_bound = 3))
+  expect_equal(unique(adaptive$log1p_scale),
+               adaptive_log1p_scale(pmin(c(0.4, 2.5, 5.9, 0, 1.2, 3.3), 3)))
+  # A bound no value reaches changes nothing but the recorded bound, and warns of nothing.
+  expect_no_warning(wide <- prep(log1p_scale = 1, upper_bound = 100))
+  expect_identical(wide[setdiff(names(wide), "upper_bound")], free[setdiff(names(free), "upper_bound")])
+})

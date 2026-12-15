@@ -1251,12 +1251,15 @@ test_that("a given upper_bound caps the forecasts of a percentage series", {
       model_save_dir = cache))
   }
   free <- run(NULL)
-  capped <- run(4)
+  # Values above the bound are capped before the log1p transformation...
+  expect_warning(capped <- run(4), "capped at it before the log1p transformation")
   quantiles <- paste0("predicted_tau", c(0.1, 0.5, 0.9))
   expect_gt(max(as.matrix(free[quantiles])), 4)
+  # ... and every predicted quantile after the inverse.
   expect_true(all(as.matrix(capped[quantiles]) <= 4))
-  # The bound only clips: the same fit, returned as pmin(prediction, 4).
-  for (q in quantiles) expect_equal(capped[[q]], pmin(free[[q]], 4))
-  expect_equal(capped[[paste0(quantiles[2], "_working")]], free[[paste0(quantiles[2], "_working")]])
+  expect_true(any(as.matrix(capped[quantiles]) == 4))
+  for (q in quantiles) {
+    expect_equal(capped[[q]], pmin(capped$log1p_scale * expm1(capped[[paste0(q, "_working")]]), 4))
+  }
   expect_true(all(capped$upper_bound == 4))
 })

@@ -548,11 +548,14 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   when calling [revision_forecast()] or [cv_revision_forecast()] directly,
 #'   prepare the data with `target_as_of_date` at the origin, or re-transform
 #'   them with [add_log_transformed()].
-#' @param upper_bound Upper bound of the reporting-scale predictions, recorded
-#'   in the returned `upper_bound` column. `NULL` (default) follows the input
-#'   structure: 1 for two value columns (a fraction), none for one. A positive
-#'   number sets the bound for every row, for example `100` for a percentage;
-#'   `NA` sets none. Predictions are never negative either way.
+#' @param upper_bound Upper bound of the values on the reporting scale, for
+#'   example `100` for a percentage. Values above it are capped at it before
+#'   the log1p transformation (with a warning giving how many reported values
+#'   were capped), and the forecasting functions cap every predicted quantile
+#'   at it after the inverse transformation; it is recorded in the returned
+#'   `upper_bound` column. `NULL` (default) follows the input structure: 1 for
+#'   two value columns (a fraction), none for one. `NA` sets none. Values and
+#'   predictions are never negative either way.
 #' @details Lag 7 is always added to `lagged_term_list`, because weekly-change
 #'   features are required downstream. Output rows have `lag < ref_lag`, and
 #'   raw date and lag columns are normalized to `reference_date`, `report_date`,
@@ -649,6 +652,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     }
   }
 
+  # The bound on reporting-scale values: upper_bound when given, else 1 for a
+  # two-column fraction and none (NA) for one value column.
+  value_bound <- if (!is.null(upper_bound)) upper_bound else if (length(value_col) == 2) 1 else NA_real_
   lagged_term_list <- default_lagged_term_list(lagged_term_list, temporal_resol)
   if (!7 %in% lagged_term_list) {
     lagged_term_list <- c(lagged_term_list, 7)
@@ -726,6 +732,8 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     } else {
       df[[value_col]][released]
     }
+    # Measured from the values the model sees: at most the upper bound.
+    if (!is.na(value_bound)) x <- pmin(x, value_bound)
     log1p_scale <- adaptive_log1p_scale(x)
   }
 
@@ -785,13 +793,32 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
       }
     }
   }
+  # The upper bound applies to the reporting-scale values before the log1p
+  # transformation, as it does to the predictions after the inverse: values
+  # above it are capped at it. (A two-column fraction is at most 1 already.)
+  if (!is.na(value_bound)) {
+    bounded_cols <- intersect(
+      c("value_raw", "value_7dav", "value_target", "value_target_7dav",
+        paste0("value_7dav_lag", lagged_term_list),
+        paste0("value_7dav_start_lag", lagged_term_list)),
+      colnames(merged_df))
+    # Counted over the reported releases (the input rows), not the filled grid.
+    reported <- if (length(value_col) > 1) {
+      combine_fraction(df[[value_col[1]]], df[[value_col[2]]])
+    } else df[[value_col]]
+    above <- sum(reported > value_bound, na.rm = TRUE)
+    if (above) {
+      warning(sprintf(paste0(
+        "%d reported value(s) above upper_bound = %s were capped at it before the ",
+        "log1p transformation."), above, format(value_bound)), call. = FALSE)
+    }
+    for (col in bounded_cols) merged_df[[col]] <- pmin(merged_df[[col]], value_bound)
+  }
   merged_df <- add_log_transformed(merged_df, lagged_term_list, log1p_scale = log1p_scale)
   # Upper bound of predictions on the reporting scale: a two-column fraction
   # lies in [0, 1]; a one-column value has none (NA). Predictions are always
   # non-negative.
-  merged_df$upper_bound <- if (!is.null(upper_bound)) {
-    upper_bound
-  } else if (length(value_col) == 2) 1 else NA_real_
+  merged_df$upper_bound <- value_bound
 
   merged_df$inv_log_lag <- 1/(merged_df$lag + 1)
   merged_df <- add_params_for_dates(

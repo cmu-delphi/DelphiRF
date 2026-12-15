@@ -165,10 +165,12 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
 #' @param time_limit Optional solver time limit for the `quantgen` backend.
 #' @param log1p_scale Scale `a` of `log1p(x / a)`. `NULL` chooses the adaptive
 #'   per-location, per-origin scale; a positive number fixes it.
-#' @param upper_bound Upper bound of the reporting-scale predictions, passed to
-#'   [data_preprocessing()]. `NULL` (default) is 1 for two value columns and
-#'   none for one; a positive number (for example `100` for a percentage) or
-#'   `NA` (no bound) overrides it.
+#' @param upper_bound Upper bound of the values and predictions on the
+#'   reporting scale, passed to [data_preprocessing()]: values above it are
+#'   capped before the log1p transformation, and predicted quantiles after the
+#'   inverse. `NULL` (default) is 1 for two value columns and none for one; a
+#'   positive number (for example `100` for a percentage) or `NA` (no bound)
+#'   overrides it.
 #' @param ... Additional modeling arguments accepted by
 #'   [delphirf_nowcast_preprocessed()], such as `taus`, `test_lag_groups`,
 #'   `lambda`, `gamma`, `lag_pad`, and `params_list`. Arguments controlled by

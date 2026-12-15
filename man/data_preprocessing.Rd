@@ -87,11 +87,14 @@ when calling \code{\link[=revision_forecast]{revision_forecast()}} or \code{\lin
 prepare the data with \code{target_as_of_date} at the origin, or re-transform
 them with \code{\link[=add_log_transformed]{add_log_transformed()}}.}
 
-\item{upper_bound}{Upper bound of the reporting-scale predictions, recorded
-in the returned \code{upper_bound} column. \code{NULL} (default) follows the input
-structure: 1 for two value columns (a fraction), none for one. A positive
-number sets the bound for every row, for example \code{100} for a percentage;
-\code{NA} sets none. Predictions are never negative either way.}
+\item{upper_bound}{Upper bound of the values on the reporting scale, for
+example \code{100} for a percentage. Values above it are capped at it before
+the log1p transformation (with a warning giving how many reported values
+were capped), and the forecasting functions cap every predicted quantile
+at it after the inverse transformation; it is recorded in the returned
+\code{upper_bound} column. \code{NULL} (default) follows the input structure: 1 for
+two value columns (a fraction), none for one. \code{NA} sets none. Values and
+predictions are never negative either way.}
 }
 \value{
 A tibble containing the prepared reporting triangle and model
