@@ -52,7 +52,6 @@ test_that("revision_forecast_multi returns an empty tibble when training rows ar
     taus = 0.5,
     smoothed_target = FALSE,
     params_list = "predictor",
-    working_scale = "log_value",
     model_save_dir = tempfile("single-empty-"),
     revision_offset = FALSE
   ))
@@ -66,7 +65,6 @@ test_that("revision_forecast_multi returns an empty tibble when training rows ar
     )),
     taus = 0.5,
     smoothed_target = FALSE,
-    working_scale = "log_value",
     model_save_dir = tempfile("multi-empty-"),
     revision_offset = FALSE
   ))

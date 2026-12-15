@@ -2,9 +2,9 @@
 % Please edit documentation in R/model.R
 \name{exponentiate_preds}
 \alias{exponentiate_preds}
-\title{Un-log predicted values}
+\title{Return predicted values to the reporting scale}
 \usage{
-exponentiate_preds(test_data, taus, working_scale)
+exponentiate_preds(test_data, taus, log_shift = 1, upper_bound = NA_real_)
 }
 \arguments{
 \item{test_data}{dataframe with a column containing the prediction results of
@@ -14,19 +14,23 @@ each requested quantile. Each row represents an update with certain
 \item{taus}{Numeric vector of quantile levels, each strictly between 0 and 1.
 Duplicate levels are removed while preserving first-occurrence order.}
 
-\item{working_scale}{Required; there is no default. The scale the model
-is fitted on, which sets how predictions are returned to the reporting
-scale: \code{"log_value"} when preprocessing received one value column (a count
-or a directly supplied rate), modelled as \code{log(value + 1)}; \code{"log_ratio"}
-when it received numerator and denominator columns, modelled as
-\code{log(numerator + 1) - log(denominator + 1)}.}
+\item{log_shift}{Positive scale \code{a} of the working-scale transformation
+\code{z = log1p(x / a)} (default \code{1}): one number, or one per row of
+\code{test_data}.}
+
+\item{upper_bound}{Upper bound of the reporting-scale predictions: \code{NA}
+(default, none), or a positive number, one or one per row. The forecasting
+functions use the \code{upper_bound} column of \code{\link[=data_preprocessing]{data_preprocessing()}}: \code{1} for a
+two-column fraction, \code{NA} for a single value column.}
 }
 \value{
 \code{test_data} with \verb{predicted_tau*} on the reporting scale and the
 model-scale values in \verb{predicted_tau*_working}.
 }
 \description{
-Inverts the response transformation used during preprocessing. Unsuffixed
+Inverts the response transformation \code{z = log1p(x / log_shift)} used during
+preprocessing: predictions become \code{log_shift * expm1(z)}, never negative,
+and at most \code{upper_bound} where one is given. Unsuffixed
 \verb{predicted_tau*} columns are returned on the reporting scale, while exact
 model-scale values are retained in paired \verb{predicted_tau*_working} columns.
 }

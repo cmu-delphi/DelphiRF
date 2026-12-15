@@ -10,7 +10,7 @@ as_delphirf_date <- function(x, argument) {
 validate_nowcast_dots <- function(dots) {
   reserved <- intersect(
     names(dots),
-    c("df", "testing_start_date", "working_scale", "geo", "value_type",
+    c("df", "testing_start_date", "log_shift", "geo", "value_type",
       "temporal_resol", "model_save_dir", "training_days", "genuine_training",
       "genuine_testing", "model_backend", "time_limit")
   )
@@ -59,12 +59,7 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
                                lagged_term_list, value_type, smoothed, smoothed_target,
                                real_reference_dates_only, model_save_dir, training_days,
                                genuine_training, genuine_testing, model_backend,
-                               time_limit, dots) {
-  working_scale <- if (value_type == "fraction" && length(value_col) >= 2L) {
-    "log_ratio"
-  } else {
-    "log_value"
-  }
+                               time_limit, log_shift, dots) {
   has_geo <- !is.null(geo_col) && geo_col %in% names(data)
   if (has_geo && anyNA(data[[geo_col]])) {
     stop(geo_col, " must not contain missing locations.", call. = FALSE)
@@ -90,6 +85,7 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
       lagged_term_list = lagged_term_list, value_type = value_type,
       temporal_resol = resolution, smoothed = smoothed,
       real_reference_dates_only = real_reference_dates_only,
+      log_shift = log_shift,
       target_as_of_date = target_as_of)
     if (!nrow(prepared)) next
     for (i in seq_along(origins)) {
@@ -98,7 +94,7 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
         df = prepared, testing_start_date = origin,
         smoothed_target = smoothed_target,
         lagged_term_list = lagged_term_list, temporal_resol = resolution,
-        geo = geo_name, value_type = value_type, working_scale = working_scale,
+        geo = geo_name, value_type = value_type, log_shift = log_shift,
         model_save_dir = model_save_dir, training_days = training_days,
         genuine_training = genuine_training, genuine_testing = genuine_testing,
         model_backend = model_backend, time_limit = time_limit), dots)
@@ -163,6 +159,8 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
 #'   completing the current reporting triangle.
 #' @param model_backend Quantile-regression backend.
 #' @param time_limit Optional solver time limit for the `quantgen` backend.
+#' @param log_shift Scale `a` of `log1p(x / a)`. `NULL` chooses the adaptive
+#'   per-location, per-origin scale; a positive number fixes it.
 #' @param ... Additional modeling arguments accepted by
 #'   [delphirf_nowcast_preprocessed()], such as `taus`, `test_lag_groups`,
 #'   `lambda`, `gamma`, `lag_pad`, and `params_list`. Arguments controlled by
@@ -181,8 +179,9 @@ delphirf_nowcast <- function(
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
-    time_limit = NULL, real_reference_dates_only = FALSE, ...) {
+    time_limit = NULL, real_reference_dates_only = FALSE, log_shift = NULL, ...) {
   value_type <- match.arg(value_type)
+  log_shift <- check_log_shift(log_shift, allow_null = TRUE)
   temporal_resol <- match.arg(temporal_resol)
   model_backend <- match.arg(model_backend)
   dots <- list(...)
@@ -206,7 +205,7 @@ delphirf_nowcast <- function(
     real_reference_dates_only = real_reference_dates_only, model_save_dir = model_save_dir,
     training_days = training_days, genuine_training = genuine_training,
     genuine_testing = genuine_testing, model_backend = model_backend,
-    time_limit = time_limit, dots = dots)
+    time_limit = time_limit, log_shift = log_shift, dots = dots)
 }
 
 #' Produce pseudoprospective DelphiRF nowcasts at multiple origins
@@ -236,8 +235,9 @@ delphirf_backtest <- function(
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
-    time_limit = NULL, real_reference_dates_only = FALSE, ...) {
+    time_limit = NULL, real_reference_dates_only = FALSE, log_shift = NULL, ...) {
   value_type <- match.arg(value_type)
+  log_shift <- check_log_shift(log_shift, allow_null = TRUE)
   temporal_resol <- match.arg(temporal_resol)
   model_backend <- match.arg(model_backend)
   dots <- list(...)
@@ -264,5 +264,5 @@ delphirf_backtest <- function(
     real_reference_dates_only = real_reference_dates_only, model_save_dir = model_save_dir,
     training_days = training_days, genuine_training = genuine_training,
     genuine_testing = genuine_testing, model_backend = model_backend,
-    time_limit = time_limit, dots = dots)
+    time_limit = time_limit, log_shift = log_shift, dots = dots)
 }

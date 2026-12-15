@@ -113,7 +113,7 @@ extras_fixture <- function(n = 60L, seed = 2L) {
 run_extras <- function(fixture, save_models = "none", ...) {
   revision_forecast_multi(
     train_data = fixture$train, test_data = fixture$test, specs = fixture$specs,
-    taus = c(0.1, 0.5, 0.9), working_scale = "log_value",
+    taus = c(0.1, 0.5, 0.9), log_shift = 1,
     training_end_date = as.Date("2023-03-31"), training_days = 90,
     save_models = save_models, ...)[[1L]]
 }
@@ -140,7 +140,7 @@ test_that("cached models keep their names at the defaults and reload their clip 
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
   forecast <- function(train_models, ...) revision_forecast(
     train_data = fx$train, test_data = fx$test, taus = c(0.1, 0.5, 0.9),
-    params_list = fx$params, working_scale = "log_value", geo = "g", test_lag_group = "1",
+    params_list = fx$params, log_shift = 1, geo = "g", test_lag_group = "1",
     training_end_date = as.Date("2023-03-31"), training_days = 90,
     model_save_dir = dir, train_models = train_models, ...)
   files <- function() list.files(dir, recursive = TRUE, full.names = TRUE)
@@ -202,7 +202,7 @@ test_that("the wrappers pass the extras options to revision_forecast", {
     report_date = as.Date("2024-01-02") + 0:39,
     target_date = as.Date("2024-02-01"), lag = 8L
   )
-  cv_revision_forecast(df, test_lag = 8L, taus = 0.5, working_scale = "log_value",
+  cv_revision_forecast(df, test_lag = 8L, taus = 0.5, log_shift = 1,
                        lambda_candidates = 0.1, gamma_candidates = 0.1,
                        lag_pad_candidates = 0, n_folds = 2,
                        genuine_training = FALSE, genuine_testing = FALSE,
@@ -219,13 +219,13 @@ test_that("the wrappers pass the extras options to revision_forecast", {
     log_value_7dav = log1p(values), log_value_7dav_lag7 = log1p(values)
   )
   delphirf_nowcast_preprocessed(
-    nowcast_df, testing_start_date = cutoff, working_scale = "log_value",
+    nowcast_df, testing_start_date = cutoff, log_shift = 1,
     test_lag_groups = 8, lag_pad = 0, training_days = 30,
     extras_penalty = "pivotal", extras_c = 2, extras_clip = c(0.01, 0.99))
   expect_identical(seen$args, expected)
 
   expect_error(
-    cv_revision_forecast(df, test_lag = 8L, taus = 0.5, working_scale = "log_value",
+    cv_revision_forecast(df, test_lag = 8L, taus = 0.5, log_shift = 1,
                          model_backend = "quantgen", extras_penalty = "pivotal"),
     "quantreg")
 })

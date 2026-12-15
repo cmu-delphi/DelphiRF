@@ -57,7 +57,7 @@
 #' @template lambda-template
 #' @template gamma-template
 #' @template value_type-template
-#' @template working_scale-template
+#' @template log_shift-recorded-template
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
@@ -81,7 +81,7 @@ revision_forecast <- function(train_data, test_data, taus,
                               lambda = 0.1, gamma = 0.1,
                               lp_solver=LP_SOLVER, test_lag_group="",
                               geo="ma", value_type="count",
-                              working_scale,
+                              log_shift = NULL,
                               model_save_dir=default_model_save_dir(),
                               indicator="testdata", signal="",
                               geo_level="state", signal_suffix="",
@@ -98,7 +98,7 @@ revision_forecast <- function(train_data, test_data, taus,
 
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
-  working_scale <- check_working_scale(working_scale)
+  log_shift <- resolve_log_shift(log_shift, train_data, test_data)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
 
   if (!all(c("report_date", "target_date") %in% names(train_data))) {
@@ -148,7 +148,7 @@ revision_forecast <- function(train_data, test_data, taus,
   }
 
   selected_test <- forecast_test_rows(test_data, params_list, response, offset,
-                                      make_predictions, geo, test_lag_group)
+                                      make_predictions, geo, test_lag_group, log_shift)
   test_data <- selected_test$test
 
   # Fit (or load) one model per lambda-gamma combination; predict with each
@@ -177,7 +177,7 @@ revision_forecast <- function(train_data, test_data, taus,
     }
   }
 
-  finish_forecast(test_data_list, taus, response, working_scale, selected_test$dropped)
+  finish_forecast(test_data_list, taus, response, log_shift, selected_test$dropped)
 }
 
 # Columns a fit and its forecasts read.
@@ -196,7 +196,7 @@ complete_training_rows <- function(train, params_list, response, offset) {
 # rows left out (see incomplete_test_rows()), reported with a message. Without
 # predictions the test rows are returned unchanged and none are left out.
 forecast_test_rows <- function(test, params_list, response, offset, make_predictions,
-                               geo, test_lag_group) {
+                               geo, test_lag_group, log_shift = NULL) {
   needed <- unique(c(params_list, offset))
   if (!make_predictions) {
     return(list(test = test, dropped = incomplete_test_rows(test[0, , drop = FALSE], needed)))
@@ -208,7 +208,8 @@ forecast_test_rows <- function(test, params_list, response, offset, make_predict
       nrow(dropped), geo, test_lag_group))
   }
   complete <- stats::complete.cases(test[, unique(c(needed, FIT_BASIC_COLS)), drop = FALSE])
-  test <- test[complete, unique(c(FIT_BASIC_COLS, params_list, response, offset)), drop = FALSE]
+  scale_cols <- intersect(c(if (is.null(log_shift)) "log_shift", "upper_bound"), names(test))
+  test <- test[complete, unique(c(FIT_BASIC_COLS, params_list, response, offset, scale_cols)), drop = FALSE]
   rownames(test) <- NULL
   list(test = test, dropped = dropped)
 }
@@ -230,11 +231,14 @@ model_cache_path <- function(model_save_dir, indicator, signal, geo_level, signa
 
 # Stack the forecasts of one fit, add the reporting-scale predictions and WIS,
 # and attach the left-out test rows.
-finish_forecast <- function(results, taus, response, working_scale, dropped) {
+finish_forecast <- function(results, taus, response, log_shift, dropped) {
   result <- dplyr::bind_rows(results)
   if (nrow(result)) {
-    result <- exponentiate_preds(result, taus, working_scale = working_scale)
-    result <- add_reporting_wis(result, taus, response, working_scale)
+    row_shift <- row_log_shift(log_shift, result)
+    row_bound <- row_upper_bound(result)
+    result <- exponentiate_preds(result, taus, log_shift = row_shift, upper_bound = row_bound)
+    result <- add_reporting_wis(result, taus, response, row_shift, row_bound)
+    result$log_shift <- row_shift
   }
   result <- tibble::as_tibble(result)
   attr(result, "dropped_test_rows") <- dropped
@@ -425,7 +429,7 @@ validate_training_end_date <- function(training_end_date, default,
 #' @template geo-template
 #' @template signal_suffix-template
 #' @template value_type-template
-#' @template working_scale-template
+#' @template log_shift-recorded-template
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
@@ -450,7 +454,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
                                  lag_pad_candidates = c(0, 1, 2, 3),
                                  lp_solver=LP_SOLVER,
                                  geo="ma", value_type="count",
-                                 working_scale,
+                                 log_shift = NULL,
                                  model_save_dir=NULL,
                                  indicator="testdata", signal="",
                                  geo_level="state", signal_suffix="",
@@ -468,7 +472,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
-  working_scale <- check_working_scale(working_scale)
+  log_shift <- resolve_log_shift(log_shift, df)
   validate_genuine_event_options(df, genuine_training, genuine_testing)
   if (is.null(model_save_dir)) {
     model_save_dir <- tempfile("delphirf-cv-")
@@ -577,7 +581,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
             temporal_resol = temporal_resol,
             lambda = lambda, gamma = gamma, lp_solver = lp_solver,
             test_lag_group = prefix_for_lag, geo = geo,
-            value_type = value_type, working_scale = working_scale,
+            value_type = value_type, log_shift = log_shift,
             model_save_dir = model_save_dir,
             indicator = indicator, signal = signal, geo_level = geo_level,
             signal_suffix = signal_suffix,
@@ -697,7 +701,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #' @template lambda-template
 #' @template gamma-template
 #' @template value_type-template
-#' @template working_scale-template
+#' @param log_shift Scale `a` of the working-scale transformation
+#'   `z = log1p(x / a)`. `NULL` (default) is adaptive at the forecast origin;
+#'   see [log_shift_at_origin()].
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
@@ -721,7 +727,7 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
                      temporal_resol="daily",
                      lp_solver=LP_SOLVER,
                      geo="ma", value_type="count",
-                     working_scale,
+                     log_shift = NULL,
                      model_save_dir=default_model_save_dir(),
                      indicator="testdata", signal="",
                      geo_level="state", signal_suffix="",
@@ -742,7 +748,9 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
   testing_start_date <- as.Date(testing_start_date)
   model_backend <- match.arg(model_backend)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
-  working_scale <- check_working_scale(working_scale)
+  scale <- log_shift_at_origin(log_shift, testing_start_date, list(df))
+  log_shift <- scale$log_shift
+  df <- scale$frames[[1]]
   validate_genuine_event_options(df, genuine_training, genuine_testing)
 
   effective_training_end_date <- validate_training_end_date(
@@ -811,7 +819,7 @@ delphirf_nowcast_preprocessed <- function(df, testing_start_date, taus=TAUS,
       temporal_resol = temporal_resol,
       lambda = l, gamma = g, lp_solver = lp_solver,
       test_lag_group = test_lag_group, geo = geo, value_type = value_type,
-      working_scale = working_scale,
+      log_shift = log_shift,
       model_save_dir = model_save_dir, indicator = indicator, signal = signal,
       geo_level = geo_level, signal_suffix = signal_suffix,
       training_end_date = as.character(effective_training_end_date),

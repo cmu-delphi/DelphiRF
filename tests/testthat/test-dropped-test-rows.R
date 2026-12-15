@@ -27,8 +27,7 @@ test_that("revision_forecast reports the test rows it cannot forecast", {
   cache <- tempfile("dropped-"); on.exit(unlink(cache, recursive = TRUE))
   expect_message(
     result <- revision_forecast(
-      train, test, taus = c(0.1, 0.5, 0.9), working_scale = "log_value",
-      params_list = c("log_value_7dav", "log_value_7dav_lag7"),
+      train, test, taus = c(0.1, 0.5, 0.9), params_list = c("log_value_7dav", "log_value_7dav_lag7"),
       training_end_date = as.character(end), training_days = 60,
       test_lag_group = "3", model_save_dir = cache),
     "2 test row\\(s\\) not forecast")
@@ -43,10 +42,11 @@ test_that("revision_forecast reports the test rows it cannot forecast", {
 test_that("preprocessed nowcasting gathers dropped rows across lag groups", {
   df <- make_prepared()
   origin <- as.Date("2023-03-28")
-  df$log_value_7dav_lag7[df$report_date == origin & df$lag %in% c(1, 5)] <- NA
+  # The origin re-transforms the value columns, so the missing value is set there.
+  df$value_7dav_lag7[df$report_date == origin & df$lag %in% c(1, 5)] <- NA
   cache <- tempfile("dropped-d-"); on.exit(unlink(cache, recursive = TRUE))
   result <- suppressMessages(delphirf_nowcast_preprocessed(
-    df, testing_start_date = origin, working_scale = "log_value", temporal_resol = "daily",
+    df, testing_start_date = origin, temporal_resol = "daily",
     test_lag_groups = c("1", "5"), training_days = 60, taus = c(0.1, 0.5, 0.9),
     params_list = c("log_value_7dav", "log_value_7dav_lag7"), model_save_dir = cache))
   dropped <- attr(result, "dropped_test_rows")

@@ -17,7 +17,8 @@ data_preprocessing(
   smoothed = FALSE,
   target_as_of_date = NULL,
   revision_start_lag = NULL,
-  real_reference_dates_only = FALSE
+  real_reference_dates_only = FALSE,
+  log_shift = NULL
 )
 }
 \arguments{
@@ -39,7 +40,13 @@ feature columns when two value columns are supplied.}
 and revision-magnitude features (see \code{\link[=add_lagged_terms]{add_lagged_terms()}}). When \code{NULL},
 \code{c(1, 7)} for daily data and \code{c(7, 14)} for weekly data.}
 
-\item{value_type}{Character indicating the type of values ('count' or 'fraction').}
+\item{value_type}{\code{"count"} or \code{"fraction"}, a label for the data. It does
+not change the transformation, model fitting or prediction bounds, which
+follow the number of value columns. It still names the model-cache
+folders (see \code{\link[=generate_filename]{generate_filename()}}). Two value columns with \code{value_type = "count"}
+give a warning: the first column is read as the numerator, the second as
+the denominator, and their ratio is forecast (earlier releases kept only
+the first column).}
 
 \item{temporal_resol}{\code{"daily"} or \code{"weekly"}, chosen by the user. \code{"weekly"}
 treats the archive as strictly weekly: reference and report dates are moved
@@ -69,6 +76,20 @@ features for them (lag terms are looked up by date; see
 \code{\link[=add_lagged_terms]{add_lagged_terms()}}); this is much faster. It applies only when no 7-day
 average is taken (\code{smoothed = TRUE} with daily data); otherwise every
 daily reference date is still built, because the average spans them.}
+
+\item{log_shift}{Scale \code{a} of the working-scale transformation
+\code{z = log1p(x / a)}, recorded in the returned \code{log_shift} column. \code{NULL}
+(default) is adaptive: \code{\link[=adaptive_log_shift]{adaptive_log_shift()}}, the median of the positive
+\code{x} of the raw releases reported by \code{target_as_of_date} at lags below
+\code{ref_lag}. A positive number
+fixes \code{a}. The adaptive scale uses every release in \code{df} up to
+\code{target_as_of_date}, so prepared data used at an earlier origin carry a
+scale that later releases influenced. \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}}
+(and so \code{\link[=delphirf_nowcast]{delphirf_nowcast()}} and \code{\link[=delphirf_backtest]{delphirf_backtest()}}) therefore
+recomputes it at each forecast origin from the releases reported by then;
+when calling \code{\link[=revision_forecast]{revision_forecast()}} or \code{\link[=cv_revision_forecast]{cv_revision_forecast()}} directly,
+prepare the data with \code{target_as_of_date} at the origin, or re-transform
+them with \code{\link[=add_log_transformed]{add_log_transformed()}}.}
 }
 \value{
 A tibble containing the prepared reporting triangle and model
@@ -77,10 +98,9 @@ features.
 \description{
 This function processes input data by handling missing values, computing lagged terms,
 generating smoothed values, and transforming data for further analysis.
-It supports both count and fraction data types and ensures consistency in column naming.
-If two value column names are provided and the data type is "fraction", then the first
-value column is treated as the column for numerators while the second column is treated as
-the column for denominators.
+One value column is used as given, whatever it measures (a count, a
+proportion or a percentage). Two value columns are a numerator and a
+denominator, combined into a fraction.
 }
 \details{
 Lag 7 is always added to \code{lagged_term_list}, because weekly-change
@@ -104,10 +124,15 @@ numerator and denominator are filled component-wise: a partial raw report
 is non-genuine, but its observed component can affect later constructed
 features. \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}} can independently retain only
 genuine rows for
-training and testing. Counts and fractions
-supplied as one value column use \code{log(value + 1)}. Fractions supplied as
-numerator and denominator columns use
-\code{log(numerator + 1) - log(denominator + 1)}. For daily data, preprocessing
+training and testing. Values are modelled on the working scale
+\code{z = log1p(x / a)}, with \code{a = log_shift}, where \code{x} is the single value
+column as given (no rescaling or clamping), or, for numerator and
+denominator columns (non-negative counts), \code{numerator / max(denominator, numerator, 1)}. With two columns the seven-day averages, lagged values and
+targets are built for the numerator and denominator separately (kept in
+the suffixed columns) and then combined into \code{x} this way. The returned
+\code{upper_bound} column is \code{1} for two columns and \code{NA} (none) for one: the
+forecasting functions return predictions \code{a * expm1(z)}, non-negative and,
+where it is set, at most \code{upper_bound}. For daily data, preprocessing
 retains all seven weekday indicators for reference and report dates;
 automatic model construction omits Sunday from each set as the baseline.
 }

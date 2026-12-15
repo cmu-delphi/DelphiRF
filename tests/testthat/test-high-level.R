@@ -26,10 +26,10 @@ test_that("delphirf_nowcast censors releases and restores locations", {
         lag = df[[lag_col]], genuine_event = TRUE)
     },
     delphirf_nowcast_preprocessed = function(df, testing_start_date, geo,
-                                             working_scale, genuine_testing, ...) {
+                                             log_shift, genuine_testing, ...) {
       seen$engine[[length(seen$engine) + 1L]] <- list(
         df = df, origin = testing_start_date, geo = geo,
-        working_scale = working_scale, genuine_testing = genuine_testing)
+        log_shift = log_shift, genuine_testing = genuine_testing)
       tibble::as_tibble(df[df$report_date >= testing_start_date, , drop = FALSE])
     },
     .package = "DelphiRF"
@@ -50,8 +50,8 @@ test_that("delphirf_nowcast censors releases and restores locations", {
                          function(x) identical(x$target_as_of_date, as.Date("2024-01-03")),
                          logical(1))))
   expect_setequal(vapply(seen$engine, `[[`, character(1), "geo"), c("a", "b"))
-  expect_true(all(vapply(seen$engine, `[[`, character(1), "working_scale") ==
-                    "log_value"))
+  # The adaptive default (NULL) is passed on, to be set at each origin.
+  expect_true(all(vapply(seen$engine, function(x) is.null(x$log_shift), logical(1))))
   expect_true(all(!vapply(seen$engine, `[[`, logical(1), "genuine_testing")))
   expect_true(all(result$forecast_date == as.Date("2024-01-03")))
   expect_setequal(result$geo_value, c("a", "b"))
@@ -67,7 +67,7 @@ test_that("delphirf_nowcast requires a valid lag column", {
   expect_error(delphirf_nowcast(raw), "whole numbers")
 })
 
-test_that("delphirf_nowcast infers the fraction working scale and passes the chosen resolution", {
+test_that("delphirf_nowcast passes the fraction log shift and chosen weekly resolution", {
   raw <- data.frame(
     reference_date = as.Date("2024-01-06") + 7 * 0:2,
     lag = rep(7L, 3L), numerator = 1:3, denominator = 4:6
@@ -75,16 +75,18 @@ test_that("delphirf_nowcast infers the fraction working scale and passes the cho
   seen <- new.env(parent = emptyenv())
   local_mocked_bindings(
     data_preprocessing = function(df, refd_col, lag_col, ref_lag,
-                                  temporal_resol, ...) {
+                                  temporal_resol, log_shift, ...) {
       seen$preprocess_resolution <- temporal_resol
+      seen$preprocess_log_shift <- log_shift
       data.frame(reference_date = df[[refd_col]],
                  report_date = df[[refd_col]] + df[[lag_col]],
                  target_date = df[[refd_col]] + ref_lag,
                  lag = df[[lag_col]], genuine_event = TRUE)
     },
     delphirf_nowcast_preprocessed = function(df, testing_start_date,
-                                             working_scale, temporal_resol, ...) {
-      seen$working_scale <- working_scale
+                                             log_shift, value_type, temporal_resol, ...) {
+      seen$log_shift <- log_shift
+      seen$value_type <- value_type
       seen$engine_resolution <- temporal_resol
       tibble::as_tibble(df[df$report_date == testing_start_date, , drop = FALSE])
     },
@@ -92,11 +94,13 @@ test_that("delphirf_nowcast infers the fraction working scale and passes the cho
   )
   delphirf_nowcast(
     raw, value_col = c("numerator", "denominator"), value_type = "fraction",
-    temporal_resol = "weekly", as_of = as.Date("2024-01-27"),
-    model_save_dir = tempfile("models-"))
+    temporal_resol = "weekly", log_shift = 0.01,
+    as_of = as.Date("2024-01-27"), model_save_dir = tempfile("models-"))
   expect_identical(seen$preprocess_resolution, "weekly")
   expect_identical(seen$engine_resolution, "weekly")
-  expect_identical(seen$working_scale, "log_ratio")
+  expect_identical(seen$preprocess_log_shift, 0.01)
+  expect_identical(seen$log_shift, 0.01)
+  expect_identical(seen$value_type, "fraction")
 })
 
 test_that("delphirf_backtest preprocesses once and reuses the full archive", {
@@ -139,8 +143,9 @@ test_that("delphirf_backtest preprocesses once and reuses the full archive", {
 test_that("high-level wrappers reject invalid dates and reserved dots", {
   raw <- data.frame(reference_date = as.Date("2024-01-01"), lag = 0, value = 1)
   expect_error(delphirf_nowcast(raw, as_of = "not-a-date"), "valid")
-  expect_error(delphirf_nowcast(raw, working_scale = "log_value"),
+  expect_error(delphirf_nowcast(raw, df = raw),
                "wrapper-controlled")
+  expect_error(delphirf_nowcast(raw, log_shift = -1), "log_shift must be")
   expect_error(delphirf_backtest(raw, as.Date(character())), "at least one")
 })
 

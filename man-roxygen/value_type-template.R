@@ -1,3 +1,4 @@
-#' @param value_type `"count"` or `"fraction"`. In the forecasting
-#'   functions it is used only in the model cache folder name; `working_scale`
-#'   sets how predictions are transformed back.
+#' @param value_type A label (for example `"count"` or `"fraction"`) used only
+#'   in the model cache folder name. It does not change the model or how
+#'   predictions are returned: that follows the input structure recorded by
+#'   [data_preprocessing()] (see its `upper_bound` column).

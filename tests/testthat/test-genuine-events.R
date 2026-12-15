@@ -7,8 +7,7 @@ test_that("delphirf_nowcast_preprocessed requires genuine-event metadata by defa
     lag = 1L
   )
   expect_error(
-    delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-01-02"),
-             working_scale = "log_value"),
+    delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-01-02")),
     "genuine_event column is required"
   )
 })
@@ -21,8 +20,7 @@ test_that("delphirf_nowcast_preprocessed validates genuine-event metadata", {
     genuine_event = 1L
   )
   expect_error(
-    delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-01-02"),
-             working_scale = "log_value"),
+    delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-01-02")),
     "genuine_event must be a logical column"
   )
 })
@@ -54,8 +52,7 @@ test_that("preprocessed nowcasting independently filters training and testing", 
   )
 
   genuine <- delphirf_nowcast_preprocessed(
-    df, testing_start_date = cutoff, working_scale = "log_value",
-    test_lag_groups = 8,
+    df, testing_start_date = cutoff, test_lag_groups = 8,
     lag_pad = 0, training_days = 30
   )
   expect_equal(nrow(genuine), 2L)
@@ -64,8 +61,7 @@ test_that("preprocessed nowcasting independently filters training and testing", 
   expect_true(all(genuine$all_training_rows_genuine))
 
   all_training <- delphirf_nowcast_preprocessed(
-    df, testing_start_date = cutoff, working_scale = "log_value",
-    test_lag_groups = 8,
+    df, testing_start_date = cutoff, test_lag_groups = 8,
     lag_pad = 0, training_days = 30,
     genuine_training = FALSE, genuine_testing = TRUE
   )
@@ -73,8 +69,7 @@ test_that("preprocessed nowcasting independently filters training and testing", 
   expect_equal(unique(all_training$n_training_rows), 21L)
 
   all_testing <- delphirf_nowcast_preprocessed(
-    df, testing_start_date = cutoff, working_scale = "log_value",
-    test_lag_groups = 8,
+    df, testing_start_date = cutoff, test_lag_groups = 8,
     lag_pad = 0, training_days = 30,
     genuine_training = TRUE, genuine_testing = FALSE
   )
@@ -82,8 +77,7 @@ test_that("preprocessed nowcasting independently filters training and testing", 
   expect_equal(unique(all_testing$n_training_rows), 11L)
 
   all_rows <- delphirf_nowcast_preprocessed(
-    df, testing_start_date = cutoff, working_scale = "log_value",
-    test_lag_groups = 8,
+    df, testing_start_date = cutoff, test_lag_groups = 8,
     lag_pad = 0, training_days = 30,
     genuine_training = FALSE, genuine_testing = FALSE
   )
@@ -120,13 +114,11 @@ test_that("preprocessing metadata controls high-level training and testing", {
   )
 
   genuine <- delphirf_nowcast_preprocessed(
-    processed, testing_start_date = cutoff, working_scale = "log_value",
-    test_lag_groups = "0-2",
+    processed, testing_start_date = cutoff, test_lag_groups = "0-2",
     lag_pad = 0, training_days = 30
   )
   unfiltered <- delphirf_nowcast_preprocessed(
-    processed, testing_start_date = cutoff, working_scale = "log_value",
-    test_lag_groups = "0-2",
+    processed, testing_start_date = cutoff, test_lag_groups = "0-2",
     lag_pad = 0, training_days = 30,
     genuine_training = FALSE, genuine_testing = FALSE
   )
@@ -165,8 +157,7 @@ test_that("cross-validation applies genuine-event switches before fitting", {
   )
 
   cv_revision_forecast(
-    df, test_lag = 8L, taus = 0.5, working_scale = "log_value",
-    lambda_candidates = 0.1, gamma_candidates = 0.1,
+    df, test_lag = 8L, taus = 0.5, lambda_candidates = 0.1, gamma_candidates = 0.1,
     lag_pad_candidates = 0, n_folds = 2,
     genuine_training = FALSE, genuine_testing = TRUE
   )
@@ -196,7 +187,7 @@ test_that("preprocessed nowcasting fits one lag group per lag below the target l
   )
   # Weekly-spaced lags with an explicit "daily": the choice is kept.
   delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-02-20"),
-                                working_scale = "log_value", temporal_resol = "daily",
+                                log_shift = 1, temporal_resol = "daily",
                                 training_days = 60, lag_pad = 0)
   expect_identical(seen$groups, c("0", "7"))
   expect_identical(seen$resolution, "daily")

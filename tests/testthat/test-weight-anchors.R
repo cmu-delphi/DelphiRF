@@ -130,8 +130,7 @@ test_that("preprocessed nowcasting anchors weights at its own origin", {
     .package = "DelphiRF"
   )
   run <- function(origin) {
-    delphirf_nowcast_preprocessed(df, testing_start_date = origin, working_scale = "log_value",
-             test_lag_groups = "0", lag_pad = 0, training_days = 60)
+    delphirf_nowcast_preprocessed(df, testing_start_date = origin, test_lag_groups = "0", lag_pad = 0, training_days = 60)
     seen$train
   }
 
@@ -157,8 +156,7 @@ test_that("a different weight anchor gets its own cached model", {
     weighted <- add_weights_related(train, create_weight_anchors(df, origin))
     revision_forecast(
       weighted, test, taus = 0.5, smoothed_target = FALSE,
-      params_list = "log_value_7dav", working_scale = "log_value",
-      training_end_date = "2024-01-20", training_days = 60,
+      params_list = "log_value_7dav", training_end_date = "2024-01-20", training_days = 60,
       model_save_dir = cache, train_models = train_models, revision_offset = FALSE
     )
   }
