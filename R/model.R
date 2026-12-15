@@ -279,18 +279,33 @@ recorded_log_shifts <- function(log_shift, data) {
   sort(unique(row_log_shift(log_shift, data)))
 }
 
-# A cached model can forecast only rows transformed on a scale represented in
-# its training data. Multiple scales are valid for a pooled fit, but a later
-# adaptive scale for the same series requires re-transforming and refitting.
+# Each location must be forecast on the scale its training rows were transformed
+# with: a test row on another scale (for example forecast-only data prepared
+# with a later adaptive scale) would be read on the wrong scale. A location
+# with test rows but no training rows (a pooled fit serving a new location) may
+# have any scale, as each row is returned on its own scale. Frames without a
+# geo_value column are one series: every test scale must be a training scale.
 check_forecast_log_shifts <- function(log_shift, train_data, test_data) {
-  training <- recorded_log_shifts(log_shift, train_data)
-  testing <- recorded_log_shifts(log_shift, test_data)
-  if (any(!testing %in% training)) {
+  if (!is.null(log_shift) || !nrow(train_data) || !nrow(test_data)) return(invisible(NULL))
+  train_shift <- row_log_shift(NULL, train_data)
+  test_shift <- row_log_shift(NULL, test_data)
+  if ("geo_value" %in% names(train_data) && "geo_value" %in% names(test_data)) {
+    # Location and exact scale (all 17 significant digits) of each row.
+    key <- function(geo, shift) paste(as.character(geo), sprintf("%.17g", shift), sep = "\r")
+    train_key <- key(train_data$geo_value, train_shift)
+    test_geo <- as.character(test_data$geo_value)
+    known <- test_geo %in% as.character(train_data$geo_value)
+    test_key <- key(test_geo, test_shift)
+    bad <- known & !test_key %in% train_key
+  } else {
+    bad <- !test_shift %in% train_shift
+  }
+  if (any(bad)) {
     stop("The test data's log_shift was not used to transform this model's training data. ",
          "Use the saved fit_contract$log_shift when preprocessing forecast-only data, ",
          "or refit the model for the new adaptive scale.", call. = FALSE)
   }
-  invisible(training)
+  invisible(NULL)
 }
 
 # One scale, or one per row of an `n`-row frame.

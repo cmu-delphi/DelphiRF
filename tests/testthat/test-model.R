@@ -1190,3 +1190,16 @@ test_that("forecast-only rows must use a scale represented in model training", {
     "test data's log_shift"
   )
 })
+
+test_that("a location is checked against its own training scale; a new location may have any", {
+  train <- data.frame(geo_value = rep(c("a", "b"), each = 3), log_shift = rep(c(10, 250), each = 3))
+  # A pooled fit may serve a location with no training rows, on its own scale.
+  expect_silent(check_forecast_log_shifts(NULL, train, data.frame(geo_value = "c", log_shift = 40)))
+  expect_silent(check_forecast_log_shifts(NULL, train, data.frame(geo_value = "b", log_shift = 250)))
+  # A trained location on another scale, even one used by another location, is refused.
+  expect_error(check_forecast_log_shifts(NULL, train, data.frame(geo_value = "a", log_shift = 250)),
+               "test data's log_shift")
+  # One fixed scale, or no rows, needs no check.
+  expect_silent(check_forecast_log_shifts(5, train, data.frame(geo_value = "a", log_shift = 5)))
+  expect_silent(check_forecast_log_shifts(NULL, train[0, ], data.frame(geo_value = "a", log_shift = 1)))
+})
