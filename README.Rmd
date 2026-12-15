@@ -93,7 +93,7 @@ and set `model_backend = "quantgen"` when fitting a model.
 - `ref_lag`: The target lag used to select the completed revision value
 - `suffixes`: A **character vector** specifying suffixes for generated value columns (default: `c("")`)
 - `lagged_term_list`: An optional **numeric vector** of positive lag values, in days, to include in preprocessing
-- `value_type`: `"count"` or `"fraction"`, a label that names the model-cache folders. How values are modelled follows the number of value columns: one column is used as given (count, proportion or percentage), two are a numerator and denominator. Two columns with `"count"` give a warning naming both.
+- `value_type`: `"count"` uses only the first value column; `"fraction"` uses one supplied ratio/percentage column directly or the first two columns as numerator and denominator. Ignored or inferred column roles produce warnings.
 - `temporal_resol`: The temporal resolution of the data, either `"daily"` or "weekly" (default: "daily")
 - `smoothed`: A logical value (`TRUE`/`FALSE`) indicating whether the value column is already smoothed. When `TRUE`, preprocessing does not apply its own 7-day average (default: FALSE)
 - `target_as_of_date`: An optional last report date used when constructing completed revision values
@@ -208,7 +208,7 @@ To forecast an already prepared reporting triangle using
 
 - `df`: A **data frame** containing the input data.
 - `testing_start_date`: A **Date** object giving the forecast origin (e.g., `as.Date("2021-12-06")`).
-- `value_type`: a label used only in model cache folder names; it does not change the model.
+- `value_type`: `"count"` or `"fraction"`; it selects count versus fraction preprocessing and is also recorded in model-cache folder names.
 
 Training rows are releases reported by the origin, `report_date <= testing_start_date`, whose target matured inside the training window, `testing_start_date - training_days < target_date <= testing_start_date`. Test rows are every row of `df` with `report_date >= testing_start_date`; there is no upper limit, so pass only the releases you want forecast.
 
@@ -248,8 +248,8 @@ visual_part <- results %>%
   filter(reference_date >= as.Date("2021-12-01"))
 
 ggplot(visual_part) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"), linetype="longdash") +
-  geom_line(aes(reference_date, exp(log_value_7dav) - 1, col="Reported"),linetype="solid") +
-  geom_line(aes(reference_date, exp(log_value_target_7dav) - 1, col="Target"),linetype="solid") +
+  geom_line(aes(reference_date, log_shift * expm1(log_value_7dav), col="Reported"),linetype="solid") +
+  geom_line(aes(reference_date, log_shift * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
   scale_colour_manual(name="",values=c("indianred3","gray", "black"))+
   theme_classic()+
   geom_ribbon(fill="indianred3",aes(x = reference_date,ymin=predicted_tau0.25,
@@ -265,7 +265,7 @@ ggplot(visual_part) + geom_line(aes(reference_date, predicted_tau0.5,col="Foreca
 #### Optional Arguments
 The user may optionally specify the following arguments:
 - `taus`: A **numeric vector** of quantiles to be estimated (default: `TAUS`). Duplicate levels are removed while preserving their first-occurrence order.
-- `test_lag_groups`: A **vector** specifying the lag groups to be tested. When omitted, DelphiRF selects `TEST_LAG_GROUPS_DAILY` or `TEST_LAG_GROUPS_WEEKLY` from `temporal_resol`.
+- `test_lag_groups`: A **vector** specifying the lag groups to be tested. When omitted, every distinct test lag below the target lag is fitted separately.
 - `smoothed_target`: A **logical** value choosing the response column: the 7-day-average target (`TRUE`) or the unsmoothed target (`FALSE`) (default: `TRUE`).
 - `lagged_term_list`: An **optional numeric vector** of positive lag values, in days, to include in the model.
 - `params_list`: An **optional character vector** of predictor-column names. These columns form the model design matrix and override automatic predictor selection. When omitted, it is built by `create_params_list()`.
@@ -285,7 +285,7 @@ The user may optionally specify the following arguments:
 #### Output File Naming Parameters:
 These parameters define how output files will be named:
 - `geo`: A **string** specifying the geographical location code (default: `"ma"`).
-- `value_type`: `"count"` or `"fraction"` (default: `"count"`), a label used in model-cache folder names; it does not change the model.
+- `value_type`: `"count"` or `"fraction"` (default: `"count"`); it selects count versus fraction preprocessing and is also recorded in model-cache folder names.
 - `model_save_dir`: Directory for model cache files. On R 4.0 and later, DelphiRF uses the platform-specific user cache returned by `tools::R_user_dir("DelphiRF", "cache")`, allowing fitted models to be reused across R sessions. Older R versions use a session temporary directory. Supply an explicit path to use a different location.
 - `indicator`: A **string** representing the indicator name for the data (default: `"testdata"`).
 - `signal`: A **string** specifying the signal name associated with the indicator (default: `""`).
@@ -332,15 +332,15 @@ tail(result[c("reference_date", "report_date", "lag", "log_value_7dav", "log_val
 mean(result$wis_reporting, na.rm = TRUE)
 
 # The same score relative to the size of the target, in percent
-target <- exp(result$log_value_target_7dav) - 1
+target <- result$log_shift * expm1(result$log_value_target_7dav)
 100 * mean(result$wis_reporting / target, na.rm = TRUE)
 ```
 
 Visualize the forecast result:
 ```{r revision-forecast-visual}
 ggplot(result) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"), linetype="longdash") +
-  geom_line(aes(reference_date, exp(log_value_7dav) - 1, col="Reported"),linetype="solid") +
-  geom_line(aes(reference_date, exp(log_value_target_7dav) - 1, col="Target"),linetype="solid") +
+  geom_line(aes(reference_date, log_shift * expm1(log_value_7dav), col="Reported"),linetype="solid") +
+  geom_line(aes(reference_date, log_shift * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
   scale_colour_manual(name="",values=c("indianred3","gray", "black"))+
   theme_classic()+
   geom_ribbon(fill="indianred3",aes(x = reference_date,ymin=predicted_tau0.25,
@@ -388,6 +388,6 @@ result <- revision_forecast(
 
 # Mean WIS on the reporting scale (in cases) and relative to the target (in percent)
 mean(result$wis_reporting, na.rm = TRUE)
-target <- exp(result$log_value_target_7dav) - 1
+target <- result$log_shift * expm1(result$log_value_target_7dav)
 100 * mean(result$wis_reporting / target, na.rm = TRUE)
 ```

@@ -205,10 +205,9 @@ If every gap between the distinct \code{lag} values in \code{df} is 7 days,
 \code{temporal_resol} is switched to \code{"weekly"} with a message.
 
 Each test lag group is fitted separately on the training rows whose lag is
-within \code{lag_pad} of the group. The default groups,
-\link{TEST_LAG_GROUPS_DAILY} and \link{TEST_LAG_GROUPS_WEEKLY}, cover lags 0-59
-(daily) and 0-70 (weekly); for a different target lag, pass
-\code{test_lag_groups} that cover lags \code{0} to \code{L - 1}.
+within \code{lag_pad} of the group. By default, every distinct test lag below the
+target lag is fitted as its own group. Pass \code{test_lag_groups} to combine
+lags into explicit ranges.
 
 Lag groups with fewer than ten eligible training rows, or with no
 test rows, are skipped rather than stopping forecasts for the remaining

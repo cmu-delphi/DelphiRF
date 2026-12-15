@@ -649,10 +649,9 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
 #' `temporal_resol` is switched to `"weekly"` with a message.
 #'
 #' Each test lag group is fitted separately on the training rows whose lag is
-#' within `lag_pad` of the group. The default groups,
-#' [TEST_LAG_GROUPS_DAILY] and [TEST_LAG_GROUPS_WEEKLY], cover lags 0-59
-#' (daily) and 0-70 (weekly); for a different target lag, pass
-#' `test_lag_groups` that cover lags `0` to `L - 1`.
+#' within `lag_pad` of the group. By default, every distinct test lag below the
+#' target lag is fitted as its own group. Pass `test_lag_groups` to combine
+#' lags into explicit ranges.
 #'
 #' @param df A data frame from [data_preprocessing()], with `target_date` and
 #'   `report_date` columns.

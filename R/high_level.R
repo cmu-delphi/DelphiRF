@@ -136,7 +136,9 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
 #'   treated as one series.
 #' @param suffixes Suffixes passed to [data_preprocessing()].
 #' @param lagged_term_list Optional positive feature lags, in days.
-#' @param value_type Either `"count"` or `"fraction"`.
+#' @param value_type `"count"` uses only the first `value_col`; `"fraction"`
+#'   uses one supplied ratio/percentage column directly or the first two
+#'   columns as numerator and denominator.
 #' @param temporal_resol `"daily"` (default) or `"weekly"`, chosen by the
 #'   user; DelphiRF does not detect it. `"daily"` keeps every report date: use
 #'   it for daily data and for weekly reference dates revised on any day (with

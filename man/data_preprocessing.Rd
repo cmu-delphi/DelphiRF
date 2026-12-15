@@ -40,13 +40,10 @@ feature columns when two value columns are supplied.}
 and revision-magnitude features (see \code{\link[=add_lagged_terms]{add_lagged_terms()}}). When \code{NULL},
 \code{c(1, 7)} for daily data and \code{c(7, 14)} for weekly data.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}, a label for the data. It does
-not change the transformation, model fitting or prediction bounds, which
-follow the number of value columns. It still names the model-cache
-folders (see \code{\link[=generate_filename]{generate_filename()}}). Two value columns with \code{value_type = "count"}
-give a warning: the first column is read as the numerator, the second as
-the denominator, and their ratio is forecast (earlier releases kept only
-the first column).}
+\item{value_type}{Character indicating the type of values (\code{"count"} or
+\code{"fraction"}). Counts use only the first value column. Fractions use one
+supplied ratio/percentage column directly, or the first two columns as
+numerator and denominator.}
 
 \item{temporal_resol}{\code{"daily"} or \code{"weekly"}, chosen by the user. \code{"weekly"}
 treats the archive as strictly weekly: reference and report dates are moved

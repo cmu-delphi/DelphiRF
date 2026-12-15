@@ -88,7 +88,7 @@ structured correctly for modeling. Users are required to specify:
     value columns (default: `c("")`)
 -   `lagged_term_list`: An optional **numeric vector** of positive lag
     values, in days, to include in preprocessing
--   `value_type`: `"count"` or `"fraction"`, a label that names the model-cache folders. How values are modelled follows the number of value columns: one column is used as given (count, proportion or percentage), two are a numerator and denominator. Two columns with `"count"` give a warning naming both.
+-   `value_type`: `"count"` uses only the first value column; `"fraction"` uses one supplied ratio/percentage column directly or the first two columns as numerator and denominator. Ignored or inferred column roles produce warnings.
 -   `temporal_resol`: The temporal resolution of the data, either
     `"daily"` or “weekly” (default: “daily”)
 -   `smoothed`: A logical value (`TRUE`/`FALSE`) indicating whether the
@@ -296,8 +296,8 @@ prediction use only rows marked as usable raw observations by
       filter(reference_date >= as.Date("2021-12-01"))
 
     ggplot(visual_part) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"), linetype="longdash") +
-      geom_line(aes(reference_date, exp(log_value_7dav) - 1, col="Reported"),linetype="solid") +
-      geom_line(aes(reference_date, exp(log_value_target_7dav) - 1, col="Target"),linetype="solid") +
+      geom_line(aes(reference_date, log_shift * expm1(log_value_7dav), col="Reported"),linetype="solid") +
+      geom_line(aes(reference_date, log_shift * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
       scale_colour_manual(name="",values=c("indianred3","gray", "black"))+
       theme_classic()+
       geom_ribbon(fill="indianred3",aes(x = reference_date,ymin=predicted_tau0.25,
@@ -314,8 +314,8 @@ The user may optionally specify the following arguments: - `taus`: A
 Duplicate levels are removed while preserving their first-occurrence
 order.
 - `test_lag_groups`: A **vector** specifying the lag groups to be
-tested. When omitted, DelphiRF selects `TEST_LAG_GROUPS_DAILY` or
-`TEST_LAG_GROUPS_WEEKLY` from `temporal_resol`.
+tested. When omitted, every distinct test lag below the target lag is
+fitted separately.
 - `smoothed_target`: A **logical** value choosing the response column:
 the 7-day-average target (`TRUE`) or the unsmoothed target (`FALSE`)
 (default: `TRUE`).
@@ -359,8 +359,8 @@ predictions (`TRUE`) or not (`FALSE`) (default: `TRUE`).
 These parameters define how output files will be named: - `geo`: A
 **string** specifying the geographical location code (default:
 `"ma"`).
-- `value_type`: `"count"` or `"fraction"` (default: `"count"`), a label
-used in model-cache folder names; it does not change the model.
+- `value_type`: `"count"` or `"fraction"` (default: `"count"`); it selects
+count versus fraction preprocessing and is also recorded in model-cache folders.
 - `model_save_dir`: Directory for model cache files. On R 4.0 and later,
 DelphiRF uses the platform-specific user cache returned by
 `tools::R_user_dir("DelphiRF", "cache")`, allowing fitted models to be
@@ -433,7 +433,7 @@ users must specify `train_data` and `test_data` separately.
     ## [1] 29.07713
 
     # The same score relative to the size of the target, in percent
-    target <- exp(result$log_value_target_7dav) - 1
+    target <- result$log_shift * expm1(result$log_value_target_7dav)
     100 * mean(result$wis_reporting / target, na.rm = TRUE)
 
     ## [1] 2.165834
@@ -441,8 +441,8 @@ users must specify `train_data` and `test_data` separately.
 Visualize the forecast result:
 
     ggplot(result) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"), linetype="longdash") +
-      geom_line(aes(reference_date, exp(log_value_7dav) - 1, col="Reported"),linetype="solid") +
-      geom_line(aes(reference_date, exp(log_value_target_7dav) - 1, col="Target"),linetype="solid") +
+      geom_line(aes(reference_date, log_shift * expm1(log_value_7dav), col="Reported"),linetype="solid") +
+      geom_line(aes(reference_date, log_shift * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
       scale_colour_manual(name="",values=c("indianred3","gray", "black"))+
       theme_classic()+
       geom_ribbon(fill="indianred3",aes(x = reference_date,ymin=predicted_tau0.25,
@@ -564,7 +564,7 @@ used through `evalcast`.
 
     ## [1] 26.63967
 
-    target <- exp(result$log_value_target_7dav) - 1
+    target <- result$log_shift * expm1(result$log_value_target_7dav)
     100 * mean(result$wis_reporting / target, na.rm = TRUE)
 
     ## [1] 1.985552

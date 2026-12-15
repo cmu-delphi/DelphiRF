@@ -53,9 +53,9 @@ treated as one series.}
 
 \item{lagged_term_list}{Optional positive feature lags, in days.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}: a label used in model-cache
-folder names. How values are modelled follows \code{value_col} (one column as
-given, two as numerator and denominator); see \code{\link[=data_preprocessing]{data_preprocessing()}}.}
+\item{value_type}{\code{"count"} uses only the first \code{value_col};
+\code{"fraction"} uses one supplied ratio/percentage column directly or the
+first two columns as numerator and denominator.}
 
 \item{temporal_resol}{\code{"daily"} (default) or \code{"weekly"}, chosen by the
 user; DelphiRF does not detect it. \code{"daily"} keeps every report date: use
