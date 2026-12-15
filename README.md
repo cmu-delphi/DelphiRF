@@ -1,6 +1,6 @@
 <!-- README.Rmd is used for generating README.md. -->
 
-## \# DelphiRF: Delphi - Revision Forecast
+# DelphiRF: Delphi - Revision Forecast
 
 Delphi-RF is a nonparametric quantile regression framework designed to
 correct real-time data revisions in public health surveillance. By
@@ -51,7 +51,7 @@ For workflows that already call `data_preprocessing()`, use
 `delphirf_nowcast_preprocessed()`. It is the lower-level modeling engine and
 expects the prepared reporting triangle rather than a raw archive.
 
-## \## Installation
+## Installation
 
 You can install the package directly from GitHub using:
 
@@ -70,7 +70,7 @@ the installation instructions in the [quantgen GitHub
 repository](https://github.com/ryantibs/quantgen) and set
 `model_backend = "quantgen"` when fitting a model.
 
-## \## Data Preprocessing
+## Data Preprocessing
 
 `data_preprocessing` processes input data for DelphiRF, ensuring it is
 structured correctly for modeling. Users are required to specify:
@@ -100,6 +100,7 @@ structured correctly for modeling. Users are required to specify:
     per-reference-date lookup for revision magnitude features. When
     omitted, DelphiRF builds the lookup internally from each reference
     date’s own first raw report.
+-   `log1p_scale`: An optional positive numeric scaling parameter for the `log1p` transformation. By default, the scale is estimated adaptively for each location and forecast origin using strictly positive values available at that origin. Supply a fixed value to override adaptive scaling.
 
 One requested target lag, `L`, applies to the complete dataset. For a
 reference date `t`, the target matures on `t + L`. If there is no raw
@@ -131,24 +132,87 @@ both reference and report dates. Automatic model construction uses
 Monday through Saturday and omits Sunday from each set as the baseline
 category.
 
-DelphiRF models each value on the working scale `z = log1p(x / a)`.
-`value_type = "count"` uses the first value column. `value_type = "fraction"`
-uses one supplied ratio or percentage column directly, or the first two value
-columns as numerator and denominator, with
-`x = numerator / max(denominator, numerator, 1)` built after the seven-day
-averages, lags and targets of each component. Extra columns are ignored with a
-warning. Negative raw values become `NA` and follow the usual missing-value
-handling. By default the scale `a` is adaptive: per location and forecast
-origin, the median positive `x` of the releases reported by the origin
-(`adaptive_log1p_scale()`), so later releases never affect it and rescaling the
-input rescales the forecasts alike. Pass `log1p_scale = <number>` to fix it.
-Predictions are returned as `a * expm1(z)`, never negative and, for a
-two-column fraction, at most 1, with `a` in the `log1p_scale` column.
-Revisions themselves may be negative (a later release below an earlier
-one); only the final predictions on the reporting scale are constrained. With
-`a = 1`, one value column reproduces the earlier `log(x + 1)` features, but two
-columns do not reproduce the earlier `log(num + 1) - log(denom + 1)`: that
-transformation was replaced and is not available.
+### Value Types and Modeling Scale
+
+DelphiRF supports both count and fraction data through the `value_type` and `value_col` arguments.
+
+**Count data (`value_type = "count"`)**
+
+Specify a single value column containing the observed counts, for example:
+
+```r
+value_type = "count"
+value_col = "confirmed_case_7d_avg"
+```
+
+**Fraction data (`value_type = "fraction"`)**
+
+Fraction data can be supplied in two ways:
+
+- A single column containing a precomputed ratio or percentage.
+- Two columns containing the numerator and denominator, respectively.
+
+For example:
+
+```r
+value_type = "fraction"
+value_col = "percent_positive"
+```
+
+or
+
+```r
+value_type = "fraction"
+value_col = c("positive_tests", "total_tests")
+```
+
+When numerator and denominator columns are supplied, DelphiRF constructs the 7-day averages, lagged predictors, and target values separately for each component before computing the corresponding fraction as
+
+<p align="center">
+  <i>x</i> = <i>n</i> / max(<i>d</i>, <i>n</i>, 1),
+</p>
+
+where *n* and *d* denote the processed numerator and denominator. This ensures that the constructed fractions lie between 0 and 1 and avoids division by zero. When a precomputed ratio or percentage is supplied, its original units are preserved.
+
+For count data, only the first value column is used. For fraction data, at most two value columns are used. Additional columns are ignored with a warning. Negative input values are treated as missing values (`NA`).
+
+#### Modeling scale
+
+For both count and fraction data, DelphiRF applies a scaled logarithmic transformation:
+
+<p align="center">
+  <i>z</i> = log(1 + <i>x</i> / <i>a</i>)
+</p>
+
+where *x* is the value on the original reporting scale and *a* is a positive scaling parameter.
+
+By default, *a* is determined adaptively for each location and forecast origin using the median of strictly positive values reported on or before that origin. This makes the transformation responsive to the magnitude of the data while preventing information from future releases from entering the model.
+
+Users can instead specify a fixed scaling parameter, for example:
+
+```r
+log1p_scale = 1
+```
+
+Setting `log1p_scale = 1` gives the standard `log1p(x)` transformation.
+
+#### Forecasts on the reporting scale
+
+Predicted quantiles are transformed back to the original reporting scale using
+
+<p align="center">
+  <i>x̂</i> = <i>a</i> [exp(<i>ẑ</i>) − 1],
+</p>
+
+The returned predictions are constrained to be nonnegative. For fractions constructed from numerator and denominator columns, predictions are additionally bounded above by 1.
+
+These constraints apply only to the final predicted values, not to the revisions themselves. Both upward and downward revisions are allowed.
+
+The forecast output includes:
+
+- `predicted_tau*`: predicted quantiles on the original reporting scale.
+- `predicted_tau*_working`: predicted quantiles on the transformed modeling scale.
+- `log1p_scale`: the scaling parameter used for the transformation.
 
 For example, ma\_dph is a count-based dataset containing the 7-day
 moving average of daily reported COVID-19 confirmed cases in MA.
