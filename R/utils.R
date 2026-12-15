@@ -24,33 +24,6 @@ create_dir_not_exist <- function(path)
   invisible(path)
 }
 
-#' Write a message to the console with the current time
-#'
-#' @param text the body of the message to display
-#' @return `NULL`, invisibly, after emitting the timestamped message.
-#'
-#' @export
-msg_ts <- function(text) {
-  invisible(message(sprintf("%s --- %s", format(Sys.time()), text)))
-}
-
-#' Assert a logical value
-#'
-#' Will issue a \code{stop} command if the given statement is false.
-#'
-#' @param statement a logical value
-#' @param msg a character string displayed as an additional message
-#' @return `NULL`, invisibly, when `statement` is `TRUE`.
-#'
-#' @export
-assert <- function(statement, msg="")
-{
-  if (!statement)
-  {
-    stop(msg, call.=(msg==""))
-  }
-}
-
 #' Handle Hyperparameter Selection Based on Test Lag Group
 #'
 #' This function selects the appropriate hyperparameter value based on whether

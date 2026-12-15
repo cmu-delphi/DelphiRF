@@ -26,17 +26,6 @@ test_that("create_dir_not_exist creates missing parent directories", {
 })
 
 
-test_that("testing assert command", {
-  expect_equal(assert(TRUE), NULL)
-  expect_error(assert(FALSE))
-  expect_error(assert(FALSE, "Don't do that"), "Don't do that")
-})
-
-test_that("testing timestamp message command", {
-  expect_message(msg_ts("Hello"), paste0(format(Sys.time(), "%Y-%m-%d %H:%M:%S"), " --- Hello"))
-})
-
-
 test_that("Returns numeric value when param is a number", {
   expect_equal(handle_hyperparam(0.5, "1"), 0.5)
   expect_equal(handle_hyperparam(10, "2"), 10)

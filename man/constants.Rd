@@ -11,14 +11,10 @@
 \alias{GAMMA}
 \alias{LP_SOLVER}
 \alias{YITL}
-\alias{SLOPE}
 \alias{Y7DAV}
-\alias{RESPONSE}
 \alias{LOG_LAG}
 \alias{WEEKDAYS_ABBR}
 \alias{WEEK_ISSUES}
-\alias{TEST_LAG_GROUPS_DAILY}
-\alias{TEST_LAG_GROUPS_WEEKLY}
 \title{Constants}
 \format{
 An object of class \code{numeric} of length 9.
@@ -41,17 +37,9 @@ An object of class \code{character} of length 1.
 
 An object of class \code{character} of length 1.
 
-An object of class \code{character} of length 1.
-
-An object of class \code{character} of length 1.
-
 An object of class \code{character} of length 7.
 
 An object of class \code{character} of length 3.
-
-An object of class \code{character} of length 19.
-
-An object of class \code{character} of length 11.
 }
 \usage{
 TAUS
@@ -70,21 +58,13 @@ LP_SOLVER
 
 YITL
 
-SLOPE
-
 Y7DAV
-
-RESPONSE
 
 LOG_LAG
 
 WEEKDAYS_ABBR
 
 WEEK_ISSUES
-
-TEST_LAG_GROUPS_DAILY
-
-TEST_LAG_GROUPS_WEEKLY
 }
 \description{
 \itemize{
@@ -102,12 +82,8 @@ side of a test lag group when selecting its training rows (see
 \code{quantgen} backend.
 \item \code{YITL}: column holding the log-transformed provisional value,
 \code{log_value_raw}.
-\item \code{SLOPE}: deprecated, to be removed (DelphiRF never uses it); the column
-name \code{log_7dav_slope}.
 \item \code{Y7DAV}: column holding the log-transformed 7-day average,
 \code{log_value_7dav}; always a model predictor.
-\item \code{RESPONSE}: deprecated, to be removed (DelphiRF never uses it); the
-column name \code{log_value_target} of the unsmoothed log target.
 \item \code{LOG_LAG}: column holding the inverse-lag predictor \code{inv_log_lag}, equal
 to \code{1 / (lag + 1)}. It is added when the training data span more than one
 lag.
@@ -115,10 +91,6 @@ lag.
 indicators, Monday to Sunday.
 \item \code{WEEK_ISSUES}: week-of-month indicators for the report date. Weeks 4 and
 later are the baseline category (see \code{\link[=add_weekofmonth]{add_weekofmonth()}}).
-\item \code{TEST_LAG_GROUPS_DAILY}: deprecated, to be removed (the default lag
-groups are now one per lag); the former daily groups, lags 0 to 59.
-\item \code{TEST_LAG_GROUPS_WEEKLY}: deprecated, to be removed; the former weekly
-groups, lags 0 to 70 in steps of 7 days.
 }
 }
 \details{
