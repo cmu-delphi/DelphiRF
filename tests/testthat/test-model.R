@@ -1127,9 +1127,10 @@ test_that("a two-column fraction is forecast in [0, 1] and inverted on its own s
                                    (1 - 0.3 * exp(-(0:20) / 3))),
                denominator = round(denominator * (1 - 0.2 * exp(-(0:20) / 4))))
   }))
-  prepared <- data_preprocessing(raw, c("numerator", "denominator"), "reference_date", "lag",
-                                 ref_lag = 14, suffixes = c("_num", "_den"), value_type = "fraction",
-                                 lagged_term_list = c(1, 7), smoothed = TRUE)
+  prepared <- suppressWarnings(data_preprocessing(
+    raw, c("numerator", "denominator"), "reference_date", "lag",
+    ref_lag = 14, suffixes = c("_num", "_den"), value_type = "fraction",
+    lagged_term_list = c(1, 7), smoothed = TRUE))
   expect_true(all(prepared$upper_bound == 1))
   expect_equal(prepared$value_raw,
                prepared$value_raw_num / pmax(prepared$value_raw_den, prepared$value_raw_num, 1))

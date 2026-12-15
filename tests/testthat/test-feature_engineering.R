@@ -363,12 +363,12 @@ test_that("fraction observations require both numerator and denominator", {
     numerator = c(1, 2, 2, 1, 2, 3),
     denominator = c(10, NA, 20, NA, NA, NA)
   )
-  result <- data_preprocessing(
+  result <- suppressWarnings(data_preprocessing(
     raw, c("numerator", "denominator"), "ref_date", "lag", ref_lag = 3,
     suffixes = c("_num", "_denom"), lagged_term_list = c(1, 7),
     value_type = "fraction", smoothed = TRUE,
     target_as_of_date = as.Date("2024-01-04")
-  )
+  ))
 
   expect_setequal(unique(result$reference_date), as.Date("2024-01-01"))
   expect_equal(result$genuine_event[match(0:2, result$lag)], c(TRUE, FALSE, TRUE))
@@ -464,11 +464,11 @@ test_that("data_preprocessing uses denominator-only revisions for fraction targe
     denominator = c(100, 100, 200, 200)
   )
 
-  result <- data_preprocessing(
+  result <- suppressWarnings(data_preprocessing(
     raw, c("numerator", "denominator"), "ref_date", "lag", 60,
     suffixes = c("_num", "_denom"), lagged_term_list = c(1, 7),
     value_type = "fraction", temporal_resol = "daily", smoothed = TRUE
-  )
+  ))
 
   expect_true(all(result$target_lag == 60))
   expect_true(all(result$target_date == as.Date("2024-03-01")))
@@ -571,16 +571,16 @@ test_that("data_preprocessing handles multiple value columns correctly", {
                        lag_col = "lag", ref_lag = 7, value_type = "count"),
     "uses only the first value_col"
     )
-  expect_warning(
+  expect_warning(expect_warning(
     data_preprocessing(df, value_col = c("cases", "deaths", "extra"),
                        suffixes=c("_1", "_2"), refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction"),
-    "uses only the first two value_col entries"
-    )
-  expect_warning(
+    "uses only the first two value_col entries"),
+    "is the numerator and .* is the denominator")
+  expect_warning(expect_warning(
     data_preprocessing(df, value_col = c("cases", "deaths"),  suffixes=c("_1", "_1"),
                        refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction"),
-    "Insufficient suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used."
-  )
+    "is the numerator and .* is the denominator"),
+    "Insufficient suffixes provided for numerator and denominator")
   # One column with value_type = "fraction" is a directly supplied rate.
   expect_warning(
     data_preprocessing(df, value_col = c("cases"), refd_col = "ref_date",
@@ -603,8 +603,9 @@ test_that("data_preprocessing handles multiple value columns correctly", {
   expect_true("log_value_7dav" %in% colnames(result_df))
 
   # For fraction data
-  result_df <- data_preprocessing(df, value_col = c("cases", "deaths"), suffixes=c("_num", "_denom"),
-                                  refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction")
+  result_df <- suppressWarnings(data_preprocessing(
+    df, value_col = c("cases", "deaths"), suffixes=c("_num", "_denom"),
+    refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction"))
   expect_s3_class(result_df, "tbl_df")
   expect_true("value_7dav" %in% colnames(result_df))
   expect_true("value_7dav_num" %in% colnames(result_df))
@@ -624,11 +625,12 @@ test_that("data_preprocessing handles multiple value columns correctly", {
 
   # Daily data in weekly mode: the reports within each epiweek are collapsed to
   # the last one, with a warning.
-  expect_warning(weekly_result <- data_preprocessing(
+  expect_warning(expect_warning(weekly_result <- data_preprocessing(
     df, value_col = c("cases", "deaths"), suffixes = c("_num", "_denom"),
     refd_col = "ref_date", lag_col = "lag", ref_lag = 7,
     value_type = "fraction", temporal_resol = "weekly"
-  ), "only the last report in each epiweek is kept")
+  ), "is the numerator and .* is the denominator"),
+  "only the last report in each epiweek is kept")
   expect_true(all(weekdays(weekly_result$reference_date) == "Saturday"))
   expect_true(all(weekly_result$lag %% 7 == 0))
 
@@ -811,12 +813,12 @@ test_that("fraction revision magnitudes share the episode-specific start", {
                numerator = 1000 + 100 * k + 2 * (lags - first_lag),
                denominator = 10000 + 50 * k + lags)
   }))
-  out <- data_preprocessing(
+  out <- suppressWarnings(data_preprocessing(
     raw, value_col = c("numerator", "denominator"),
     refd_col = "reference_date", lag_col = "lag", ref_lag = 14,
     suffixes = c("_num", "_den"), lagged_term_list = c(1, 7),
     value_type = "fraction", temporal_resol = "daily", smoothed = TRUE
-  )
+  ))
 
   row <- out[out$reference_date == refs[20] & out$lag == 5, ]
   expect_equal(row$value_7dav_start_lag1_num, 1000 + 100 * 19)
@@ -958,9 +960,10 @@ test_that("numerator and denominator columns give num / max(denom, num, 1)", {
                     lag = rep(0:2, 2),
                     num = c(0, 5, 3, 2, 2, 2),
                     den = c(0, 4, 6, 10, 10, 10))
-  out <- data_preprocessing(raw, c("num", "den"), "ref_date", "lag", ref_lag = 3,
-                            suffixes = c("_num", "_den"), lagged_term_list = c(1, 7),
-                            value_type = "fraction", smoothed = TRUE, log_shift = 0.1)
+  out <- suppressWarnings(data_preprocessing(
+    raw, c("num", "den"), "ref_date", "lag", ref_lag = 3,
+    suffixes = c("_num", "_den"), lagged_term_list = c(1, 7),
+    value_type = "fraction", smoothed = TRUE, log_shift = 0.1))
   first <- out[out$reference_date == as.Date("2024-01-01"), ]
   first <- first[order(first$lag), ]
   # 0 / max(0, 0, 1) = 0; numerator above denominator gives 1; otherwise num / den.
