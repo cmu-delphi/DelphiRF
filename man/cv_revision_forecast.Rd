@@ -18,7 +18,7 @@ cv_revision_forecast(
   lp_solver = LP_SOLVER,
   geo = "ma",
   value_type = "count",
-  working_scale,
+  log_shift = NULL,
   model_save_dir = NULL,
   indicator = "testdata",
   signal = "",
@@ -74,16 +74,13 @@ backend.}
 
 \item{geo}{Location label. Used only in the model cache file name.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}. In the forecasting
-functions it is used only in the model cache folder name; \code{working_scale}
-sets how predictions are transformed back.}
+\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract
+used by \code{data_preprocessing()}; it also labels the model cache folder.}
 
-\item{working_scale}{Required; there is no default. The scale the model
-is fitted on, which sets how predictions are returned to the reporting
-scale: \code{"log_value"} when preprocessing received one value column (a count
-or a directly supplied rate), modelled as \code{log(value + 1)}; \code{"log_ratio"}
-when it received numerator and denominator columns, modelled as
-\code{log(numerator + 1) - log(denominator + 1)}.}
+\item{log_shift}{Positive scale \code{a} of the transformation
+\code{log1p(x / a)}. \code{NULL} reads the scale recorded in prepared rows
+(or uses 1 for legacy prepared data). A supplied value must match the scale
+used to transform the data. Predictions are returned as \code{a * expm1(z)}.}
 
 \item{model_save_dir}{Directory for the fold models. \code{NULL} (default) uses
 a temporary directory removed on exit.}

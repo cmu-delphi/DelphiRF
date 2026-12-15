@@ -1,4 +1,4 @@
-# DelphiRF (development version)
+# DelphiRF 0.0.0.9001
 
 ## Working scale
 
