@@ -18,7 +18,8 @@ data_preprocessing(
   target_as_of_date = NULL,
   revision_start_lag = NULL,
   real_reference_dates_only = FALSE,
-  log1p_scale = NULL
+  log1p_scale = NULL,
+  upper_bound = NULL
 )
 }
 \arguments{
@@ -41,9 +42,7 @@ and revision-magnitude features (see \code{\link[=add_lagged_terms]{add_lagged_t
 \code{c(1, 7)} for daily data and \code{c(7, 14)} for weekly data.}
 
 \item{value_type}{Character indicating the type of values (\code{"count"} or
-\code{"fraction"}). Counts use only the first value column. Fractions use one
-supplied ratio/percentage column directly, or the first two columns as
-numerator and denominator.}
+\code{"fraction"}). Its behavior is described below.}
 
 \item{temporal_resol}{\code{"daily"} or \code{"weekly"}, chosen by the user. \code{"weekly"}
 treats the archive as strictly weekly: reference and report dates are moved
@@ -87,6 +86,17 @@ recomputes it at each forecast origin from the releases reported by then;
 when calling \code{\link[=revision_forecast]{revision_forecast()}} or \code{\link[=cv_revision_forecast]{cv_revision_forecast()}} directly,
 prepare the data with \code{target_as_of_date} at the origin, or re-transform
 them with \code{\link[=add_log_transformed]{add_log_transformed()}}.}
+
+\item{upper_bound}{Upper bound of the values on the reporting scale, for
+example \code{100} for a percentage. For one value column, values above it are
+capped before target and feature construction, with a warning giving how
+many reported values were capped. For two value columns, the bound applies
+to the derived fractions, not to numerator and denominator separately.
+Forecasting functions cap every predicted quantile after the inverse
+transformation. The bound is recorded in the returned \code{upper_bound}
+column and saved-model contract. \code{NULL} (default) follows the input
+structure: 1 for two value columns (a fraction), none for one. \code{NA} sets
+none. Values and predictions are never negative either way.}
 }
 \value{
 A tibble containing the prepared reporting triangle and model
@@ -121,13 +131,17 @@ numerator and denominator are filled component-wise: a partial raw report
 is non-genuine, but its observed component can affect later constructed
 features. \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}} can independently retain only
 genuine rows for
-training and testing. Values are modelled on the working scale
-\code{z = log1p(x / a)}, with \code{a = log1p_scale}, where \code{x} is the single value
-column as given (no rescaling or clamping), or, for numerator and
-denominator columns (non-negative counts), \code{numerator / max(denominator, numerator, 1)}. With two columns the seven-day averages, lagged values and
+training and testing. Negative raw values are first changed to \code{NA} and
+follow the same missing-value handling. With \code{value_type = "count"}, only
+the first value column is used. With \code{value_type = "fraction"}, one column
+is used directly as a ratio or percentage; two columns are treated as
+numerator and denominator. Values are modelled on the working scale
+\code{z = log1p(x / a)}, with \code{a = log1p_scale}, where \code{x} is that selected single
+column, or, for numerator and denominator columns, \code{numerator / max(denominator, numerator, 1)}. With two columns the seven-day averages, lagged values and
 targets are built for the numerator and denominator separately (kept in
 the suffixed columns) and then combined into \code{x} this way. The returned
-\code{upper_bound} column is \code{1} for two columns and \code{NA} (none) for one: the
+\code{upper_bound} column is \code{upper_bound} when given, else \code{1} for two columns
+and \code{NA} (none) for one: the
 forecasting functions return predictions \code{a * expm1(z)}, non-negative and,
 where it is set, at most \code{upper_bound}. For daily data, preprocessing
 retains all seven weekday indicators for reference and report dates;

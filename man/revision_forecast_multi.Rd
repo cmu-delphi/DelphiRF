@@ -80,13 +80,20 @@ group and an \code{others} entry (see \code{\link[=handle_hyperparam]{handle_hyp
 backend, \code{"gurobi"} or \code{"glpk"}. Ignored by the default \code{quantreg}
 backend.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract
-used by \code{data_preprocessing()}; it also labels the model cache folder.}
+\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract used to
+prepare the data. In these low-level functions it labels the model cache
+path; it does not reinterpret the already prepared values.}
 
-\item{log1p_scale}{Positive scale \code{a} of the transformation
-\code{log1p(x / a)}. \code{NULL} reads the scale recorded in prepared rows
-(or uses 1 for legacy prepared data). A supplied value must match the scale
-used to transform the data. Predictions are returned as \code{a * expm1(z)}.}
+\item{log1p_scale}{Scale \code{a} of the working-scale transformation
+\code{z = log1p(x / a)} the data were transformed with; predictions are
+returned as \code{a * expm1(z)}, never negative and at most each test row's
+\code{upper_bound} where it is set (\code{1} for a two-column fraction). \code{NULL} (default) uses each test row's own
+\code{log1p_scale} column, which \code{\link[=data_preprocessing]{data_preprocessing()}} and
+\code{\link[=log1p_scale_at_origin]{log1p_scale_at_origin()}} write, so locations on different scales can be
+pooled in one fit; rows without it use \code{1}. A number that differs from
+that column is an error. The result's \code{log1p_scale} column gives each row's
+scale. The data, like their observation weights, should be transformed
+at the forecast origin: \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}} does this.}
 
 \item{model_save_dir}{Directory for model cache files. On R 4.0 and later,
 models are stored by default in DelphiRF's platform-specific user cache

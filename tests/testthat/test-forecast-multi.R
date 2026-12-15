@@ -34,6 +34,31 @@ test_that("revision_forecast_multi returns errors in their spec positions", {
   expect_match(conditionMessage(actual[[2L]]), "Not enough data to train")
 })
 
+test_that("multi-fit compatibility checks use each spec's training locations", {
+  fixture <- make_multifit_fixture()
+  fixture$train$geo_value <- fixture$train$spec_id
+  fixture$test$geo_value <- fixture$test$spec_id
+  fixture$train$upper_bound <- ifelse(fixture$train$spec_id == "a", 1, 100)
+  fixture$test$upper_bound <- 5
+  fixture$train$log1p_scale <- ifelse(fixture$train$spec_id == "a", 1, 100)
+  fixture$test$log1p_scale <- 5
+  fixture$args$log1p_scale <- NULL
+
+  # Globally, location b has training rows with bound and scale 100. For this
+  # spec, however, only location a is trained and b is a valid new pooled
+  # location with its own bound and scale.
+  spec <- fixture$specs[[1L]]
+  spec$test_rows <- which(fixture$test$spec_id == "b")
+  fixture$specs <- list(spec)
+
+  result <- run_multifit_fixture(fixture, save_models = "none")
+  expect_length(result, 1L)
+  expect_s3_class(result[[1L]], "tbl_df")
+  expect_true(nrow(result[[1L]]) > 0)
+  expect_true(all(result[[1L]]$upper_bound == 5))
+  expect_true(all(result[[1L]]$log1p_scale == 5))
+})
+
 test_that("revision_forecast_multi returns an empty tibble when training rows are incomplete", {
   n <- 12L
   train <- data.frame(

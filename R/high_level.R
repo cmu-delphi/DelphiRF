@@ -10,7 +10,7 @@ as_delphirf_date <- function(x, argument) {
 validate_nowcast_dots <- function(dots) {
   reserved <- intersect(
     names(dots),
-    c("df", "testing_start_date", "log1p_scale", "geo", "value_type",
+    c("df", "testing_start_date", "log1p_scale", "upper_bound", "geo", "value_type",
       "temporal_resol", "model_save_dir", "training_days", "genuine_training",
       "genuine_testing", "model_backend", "time_limit")
   )
@@ -61,7 +61,7 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
                                lagged_term_list, value_type, smoothed, smoothed_target,
                                real_reference_dates_only, model_save_dir, training_days,
                                genuine_training, genuine_testing, model_backend,
-                               time_limit, log1p_scale, dots) {
+                               time_limit, log1p_scale, upper_bound, dots) {
   has_geo <- !is.null(geo_col) && geo_col %in% names(data)
   if (has_geo && anyNA(data[[geo_col]])) {
     stop(geo_col, " must not contain missing locations.", call. = FALSE)
@@ -87,7 +87,7 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
       lagged_term_list = lagged_term_list, value_type = value_type,
       temporal_resol = resolution, smoothed = smoothed,
       real_reference_dates_only = real_reference_dates_only,
-      log1p_scale = log1p_scale,
+      log1p_scale = log1p_scale, upper_bound = upper_bound,
       target_as_of_date = target_as_of)
     if (!nrow(prepared)) next
     for (i in seq_along(origins)) {
@@ -165,6 +165,13 @@ nowcast_at_origins <- function(data, origins, target_as_of, resolution, value_co
 #' @param time_limit Optional solver time limit for the `quantgen` backend.
 #' @param log1p_scale Scale `a` of `log1p(x / a)`. `NULL` chooses the adaptive
 #'   per-location, per-origin scale; a positive number fixes it.
+#' @param upper_bound Upper bound of the values and predictions on the
+#'   reporting scale, passed to [data_preprocessing()]. For one value column,
+#'   values above it are capped before target and feature construction; for two
+#'   columns, it applies to the derived fraction. Predicted quantiles are capped
+#'   after the inverse transformation. `NULL` (default) is 1 for two value
+#'   columns and none for one; a positive number (for example `100` for a
+#'   percentage) or `NA` (no bound) overrides it.
 #' @param ... Additional modeling arguments accepted by
 #'   [delphirf_nowcast_preprocessed()], such as `taus`, `test_lag_groups`,
 #'   `lambda`, `gamma`, `lag_pad`, and `params_list`. Arguments controlled by
@@ -183,9 +190,11 @@ delphirf_nowcast <- function(
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
-    time_limit = NULL, real_reference_dates_only = FALSE, log1p_scale = NULL, ...) {
+    time_limit = NULL, real_reference_dates_only = FALSE, log1p_scale = NULL,
+    upper_bound = NULL, ...) {
   value_type <- match.arg(value_type)
   log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
+  upper_bound <- check_upper_bound_arg(upper_bound)
   temporal_resol <- match.arg(temporal_resol)
   model_backend <- match.arg(model_backend)
   dots <- list(...)
@@ -209,7 +218,8 @@ delphirf_nowcast <- function(
     real_reference_dates_only = real_reference_dates_only, model_save_dir = model_save_dir,
     training_days = training_days, genuine_training = genuine_training,
     genuine_testing = genuine_testing, model_backend = model_backend,
-    time_limit = time_limit, log1p_scale = log1p_scale, dots = dots)
+    time_limit = time_limit, log1p_scale = log1p_scale, upper_bound = upper_bound,
+    dots = dots)
 }
 
 #' Produce pseudoprospective DelphiRF nowcasts at multiple origins
@@ -239,9 +249,11 @@ delphirf_backtest <- function(
     smoothed_target = smoothed, model_save_dir = default_model_save_dir(),
     training_days = TRAINING_DAYS, genuine_training = TRUE,
     genuine_testing = FALSE, model_backend = c("quantreg", "quantgen"),
-    time_limit = NULL, real_reference_dates_only = FALSE, log1p_scale = NULL, ...) {
+    time_limit = NULL, real_reference_dates_only = FALSE, log1p_scale = NULL,
+    upper_bound = NULL, ...) {
   value_type <- match.arg(value_type)
   log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
+  upper_bound <- check_upper_bound_arg(upper_bound)
   temporal_resol <- match.arg(temporal_resol)
   model_backend <- match.arg(model_backend)
   dots <- list(...)
@@ -268,5 +280,6 @@ delphirf_backtest <- function(
     real_reference_dates_only = real_reference_dates_only, model_save_dir = model_save_dir,
     training_days = training_days, genuine_training = genuine_training,
     genuine_testing = genuine_testing, model_backend = model_backend,
-    time_limit = time_limit, log1p_scale = log1p_scale, dots = dots)
+    time_limit = time_limit, log1p_scale = log1p_scale, upper_bound = upper_bound,
+    dots = dots)
 }

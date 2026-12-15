@@ -57,7 +57,7 @@
 #' @template lambda-template
 #' @template gamma-template
 #' @template value_type-template
-#' @template log1p_scale-recorded-template
+#' @template log1p_scale_recorded-template
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
@@ -99,6 +99,7 @@ revision_forecast <- function(train_data, test_data, taus,
   model_backend <- match.arg(model_backend)
   log1p_scale <- resolve_log1p_scale(log1p_scale, train_data, test_data)
   check_forecast_log1p_scales(log1p_scale, train_data, test_data)
+  check_forecast_upper_bounds(train_data, test_data)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
 
   if (!all(c("report_date", "target_date") %in% names(train_data))) {
@@ -255,6 +256,7 @@ forecast_fit_contract <- function(train_data, training_end_date, training_days,
     test_lag_group = as.character(test_lag_group),
     temporal_resol = temporal_resol,
     log1p_scale = recorded_log1p_scales(log1p_scale, train_data),
+    upper_bound = recorded_upper_bounds(train_data),
     target_lag = if ("target_lag" %in% names(train_data)) {
       sort(unique(as.numeric(train_data$target_lag)))
     } else NA_real_,
@@ -435,7 +437,7 @@ validate_training_end_date <- function(training_end_date, default,
 #' @template geo-template
 #' @template signal_suffix-template
 #' @template value_type-template
-#' @template log1p_scale-recorded-template
+#' @template log1p_scale_recorded-template
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template

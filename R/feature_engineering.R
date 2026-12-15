@@ -548,6 +548,16 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   when calling [revision_forecast()] or [cv_revision_forecast()] directly,
 #'   prepare the data with `target_as_of_date` at the origin, or re-transform
 #'   them with [add_log_transformed()].
+#' @param upper_bound Upper bound of the values on the reporting scale, for
+#'   example `100` for a percentage. For one value column, values above it are
+#'   capped before target and feature construction, with a warning giving how
+#'   many reported values were capped. For two value columns, the bound applies
+#'   to the derived fractions, not to numerator and denominator separately.
+#'   Forecasting functions cap every predicted quantile after the inverse
+#'   transformation. The bound is recorded in the returned `upper_bound`
+#'   column and saved-model contract. `NULL` (default) follows the input
+#'   structure: 1 for two value columns (a fraction), none for one. `NA` sets
+#'   none. Values and predictions are never negative either way.
 #' @details Lag 7 is always added to `lagged_term_list`, because weekly-change
 #'   features are required downstream. Output rows have `lag < ref_lag`, and
 #'   raw date and lag columns are normalized to `reference_date`, `report_date`,
@@ -579,7 +589,8 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   numerator, 1)`. With two columns the seven-day averages, lagged values and
 #'   targets are built for the numerator and denominator separately (kept in
 #'   the suffixed columns) and then combined into `x` this way. The returned
-#'   `upper_bound` column is `1` for two columns and `NA` (none) for one: the
+#'   `upper_bound` column is `upper_bound` when given, else `1` for two columns
+#'   and `NA` (none) for one: the
 #'   forecasting functions return predictions `a * expm1(z)`, non-negative and,
 #'   where it is set, at most `upper_bound`. For daily data, preprocessing
 #'   retains all seven weekday indicators for reference and report dates;
@@ -596,8 +607,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
                                target_as_of_date = NULL,
                                revision_start_lag = NULL,
                                real_reference_dates_only = FALSE,
-                               log1p_scale = NULL) {
+                               log1p_scale = NULL, upper_bound = NULL) {
   log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
+  upper_bound <- check_upper_bound_arg(upper_bound)
   value_type <- match.arg(value_type, c("count", "fraction"))
   if (!length(value_col)) stop("value_col must name at least one column.", call. = FALSE)
   if (value_type == "count") {
@@ -642,6 +654,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     }
   }
 
+  # The bound on reporting-scale values: upper_bound when given, else 1 for a
+  # two-column fraction and none (NA) for one value column.
+  value_bound <- if (!is.null(upper_bound)) upper_bound else if (length(value_col) == 2) 1 else NA_real_
   lagged_term_list <- default_lagged_term_list(lagged_term_list, temporal_resol)
   if (!7 %in% lagged_term_list) {
     lagged_term_list <- c(lagged_term_list, 7)
@@ -683,6 +698,22 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     , drop = FALSE
   ]
 
+  # For a single reported value, enforce its valid range before genuine-event
+  # recording, target construction, filling, smoothing and lagged features, so
+  # an impossible raw value cannot affect any derived feature. A two-column
+  # fraction is bounded only after its components have been combined below;
+  # clipping numerator and denominator separately would change the fraction.
+  if (length(value_col) == 1L && !is.na(value_bound)) {
+    above <- !is.na(df[[value_col]]) & df[[value_col]] > value_bound
+    if (any(above)) {
+      warning(sprintf(paste0(
+        "%d reported value(s) above upper_bound = %s were capped before ",
+        "target and feature construction."), sum(above), format(value_bound)),
+        call. = FALSE)
+      df[[value_col]][above] <- value_bound
+    }
+  }
+
   genuine_event_lookup <- create_genuine_event_lookup(
     df, value_col, refd_col, lag_col, temporal_resol
   )
@@ -719,6 +750,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     } else {
       df[[value_col]][released]
     }
+    # Single-column values were already bounded above. Fractions are combined
+    # here before their bound can be applied.
+    if (length(value_col) > 1L && !is.na(value_bound)) x <- pmin(x, value_bound)
     log1p_scale <- adaptive_log1p_scale(x)
   }
 
@@ -778,11 +812,29 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
       }
     }
   }
+  # A two-column bound applies to the derived fractions, never to numerator or
+  # denominator separately. Single-column values were already bounded before
+  # target and feature construction, so they need no second clipping pass.
+  if (length(value_col) > 1L && !is.na(value_bound)) {
+    bounded_cols <- intersect(
+      c("value_raw", "value_7dav", "value_target", "value_target_7dav",
+        paste0("value_7dav_lag", lagged_term_list),
+        paste0("value_7dav_start_lag", lagged_term_list)),
+      colnames(merged_df))
+    reported <- combine_fraction(df[[value_col[1]]], df[[value_col[2]]])
+    above <- sum(reported > value_bound, na.rm = TRUE)
+    if (above) {
+      warning(sprintf(paste0(
+        "%d reported fraction(s) above upper_bound = %s were capped before ",
+        "the log1p transformation."), above, format(value_bound)), call. = FALSE)
+    }
+    for (col in bounded_cols) merged_df[[col]] <- pmin(merged_df[[col]], value_bound)
+  }
   merged_df <- add_log_transformed(merged_df, lagged_term_list, log1p_scale = log1p_scale)
   # Upper bound of predictions on the reporting scale: a two-column fraction
   # lies in [0, 1]; a one-column value has none (NA). Predictions are always
   # non-negative.
-  merged_df$upper_bound <- if (length(value_col) == 2) 1 else NA_real_
+  merged_df$upper_bound <- value_bound
 
   merged_df$inv_log_lag <- 1/(merged_df$lag + 1)
   merged_df <- add_params_for_dates(

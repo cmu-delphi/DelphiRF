@@ -75,13 +75,20 @@ backend.}
 
 \item{geo}{Location label. Used only in the model cache file name.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract
-used by \code{data_preprocessing()}; it also labels the model cache folder.}
+\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract used to
+prepare the data. In these low-level functions it labels the model cache
+path; it does not reinterpret the already prepared values.}
 
-\item{log1p_scale}{Positive scale \code{a} of the transformation
-\code{log1p(x / a)}. \code{NULL} reads the scale recorded in prepared rows
-(or uses 1 for legacy prepared data). A supplied value must match the scale
-used to transform the data. Predictions are returned as \code{a * expm1(z)}.}
+\item{log1p_scale}{Scale \code{a} of the working-scale transformation
+\code{z = log1p(x / a)} the data were transformed with; predictions are
+returned as \code{a * expm1(z)}, never negative and at most each test row's
+\code{upper_bound} where it is set (\code{1} for a two-column fraction). \code{NULL} (default) uses each test row's own
+\code{log1p_scale} column, which \code{\link[=data_preprocessing]{data_preprocessing()}} and
+\code{\link[=log1p_scale_at_origin]{log1p_scale_at_origin()}} write, so locations on different scales can be
+pooled in one fit; rows without it use \code{1}. A number that differs from
+that column is an error. The result's \code{log1p_scale} column gives each row's
+scale. The data, like their observation weights, should be transformed
+at the forecast origin: \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}} does this.}
 
 \item{model_save_dir}{Directory for the fold models. \code{NULL} (default) uses
 a temporary directory removed on exit.}
@@ -109,12 +116,6 @@ window. Functions receiving an unfiltered dataset apply this window;
 model cache filenames.}
 
 \item{n_folds}{Integer, number of cross-validation folds.}
-
-\item{score_aggregation}{How to aggregate reporting-scale WIS across
-validation rows. \code{"all_rows"} (default) averages every scored row together.
-\code{"equal_locations"} first averages within each \code{geo_value}, then averages
-those location scores so every location has equal weight. With no
-\code{geo_value} column, the data are treated as one location.}
 
 \item{genuine_training}{Logical; if \code{TRUE}, use only rows whose
 \code{genuine_event} value is \code{TRUE} in each cross-validation training fold.}
@@ -149,6 +150,12 @@ rows unchanged. Two probabilities, such as \code{c(0.005, 0.995)}, clip each
 \verb{log_delta_value_7dav_lag*} value of the forecast rows to that column's
 quantiles over the model's training rows. The bounds are stored with the
 model, so a cached model clips the same way when it is reused.}
+
+\item{score_aggregation}{How to aggregate reporting-scale WIS across
+validation rows. \code{"all_rows"} (default) averages every scored row together.
+\code{"equal_locations"} first averages within each \code{geo_value}, then averages
+those location scores so every location has equal weight. With no
+\code{geo_value} column, the data are treated as one location.}
 }
 \value{
 A list with \code{best_lambda}, \code{best_gamma} and \code{best_lag_pad}, the

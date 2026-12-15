@@ -26,6 +26,7 @@ delphirf_backtest(
   time_limit = NULL,
   real_reference_dates_only = FALSE,
   log1p_scale = NULL,
+  upper_bound = NULL,
   ...
 )
 }
@@ -34,9 +35,8 @@ delphirf_backtest(
 
 \item{test_dates}{Dates at which to issue pseudoprospective nowcasts.}
 
-\item{value_col}{One value column, used as given whether it is a count, a
-proportion or a percentage; or two columns, a numerator and a denominator
-(non-negative counts), modelled as \code{numerator / max(denominator, numerator, 1)} with predictions in \verb{[0, 1]}.}
+\item{value_col}{One observed-value column for counts or directly supplied
+fractions, or two columns containing a fraction numerator and denominator.}
 
 \item{refd_col}{Name of the reference-date column.}
 
@@ -52,9 +52,9 @@ treated as one series.}
 
 \item{lagged_term_list}{Optional positive feature lags, in days.}
 
-\item{value_type}{\code{"count"} uses only the first \code{value_col};
-\code{"fraction"} uses one supplied ratio/percentage column directly or the
-first two columns as numerator and denominator.}
+\item{value_type}{\code{"count"} uses only the first \code{value_col}; \code{"fraction"}
+uses one supplied ratio/percentage column directly or the first two
+columns as numerator and denominator.}
 
 \item{temporal_resol}{\code{"daily"} (default) or \code{"weekly"}, chosen by the
 user; DelphiRF does not detect it. \code{"daily"} keeps every report date: use
@@ -91,15 +91,16 @@ reference dates on a daily grid, when \code{smoothed = TRUE}); the grid's
 zero-filled reference dates in between are then not forecast. \code{FALSE}
 (default) keeps them.}
 
-\item{log1p_scale}{Scale \code{a} of the working-scale transformation
-\code{z = log1p(x / a)}. \code{NULL} (default) is adaptive, per location and
-forecast origin: the median positive \code{x} of the location's releases
-reported by the origin at lags below \code{ref_lag} (see
-\code{\link[=adaptive_log1p_scale]{adaptive_log1p_scale()}}). A positive number
-fixes \code{a} for every location. Predictions are returned as
-\code{a * expm1(z)}, never negative and, for a two-column fraction, at most 1; the \code{log1p_scale} column of the result gives
-\code{a}. Under the adaptive scale, rescaling the input (for example, a
-percentage instead of a proportion) rescales the forecasts alike.}
+\item{log1p_scale}{Scale \code{a} of \code{log1p(x / a)}. \code{NULL} chooses the adaptive
+per-location, per-origin scale; a positive number fixes it.}
+
+\item{upper_bound}{Upper bound of the values and predictions on the
+reporting scale, passed to \code{\link[=data_preprocessing]{data_preprocessing()}}. For one value column,
+values above it are capped before target and feature construction; for two
+columns, it applies to the derived fraction. Predicted quantiles are capped
+after the inverse transformation. \code{NULL} (default) is 1 for two value
+columns and none for one; a positive number (for example \code{100} for a
+percentage) or \code{NA} (no bound) overrides it.}
 
 \item{...}{Additional modeling arguments accepted by
 \code{\link[=delphirf_nowcast_preprocessed]{delphirf_nowcast_preprocessed()}}, such as \code{taus}, \code{test_lag_groups},
