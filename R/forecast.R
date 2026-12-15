@@ -57,7 +57,7 @@
 #' @template lambda-template
 #' @template gamma-template
 #' @template value_type-template
-#' @template log1p_scale-recorded-template
+#' @template log1p_scale_recorded-template
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template
@@ -435,7 +435,7 @@ validate_training_end_date <- function(training_end_date, default,
 #' @template geo-template
 #' @template signal_suffix-template
 #' @template value_type-template
-#' @template log1p_scale-recorded-template
+#' @template log1p_scale_recorded-template
 #' @template extras-template
 #' @template training_end_date-template
 #' @template training_days-template

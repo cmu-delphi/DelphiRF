@@ -318,6 +318,20 @@ check_upper_bound <- function(upper_bound, n) {
   upper_bound
 }
 
+# A user-supplied bound on reporting-scale predictions ([data_preprocessing()]
+# and the high-level functions): NULL (the default for the input structure), NA
+# (no bound), or one positive number.
+check_upper_bound_arg <- function(upper_bound) {
+  if (is.null(upper_bound)) return(NULL)
+  if (length(upper_bound) != 1L ||
+      !((is.na(upper_bound) && !is.nan(upper_bound)) ||
+        (is.numeric(upper_bound) && isTRUE(upper_bound > 0)))) {
+    stop("upper_bound must be NULL (1 for two value columns, none for one), NA (no bound) ",
+         "or one positive number.", call. = FALSE)
+  }
+  as.numeric(upper_bound)
+}
+
 # The upper bound of each row of `data`: its `upper_bound` column, which
 # data_preprocessing() writes (1 for a two-column fraction, NA for one value
 # column), else none.

@@ -1230,3 +1230,33 @@ test_that("a location is checked against its own training scale; a new location 
   expect_silent(check_forecast_log1p_scales(5, train, data.frame(geo_value = "a", log1p_scale = 5)))
   expect_silent(check_forecast_log1p_scales(NULL, train[0, ], data.frame(geo_value = "a", log1p_scale = 1)))
 })
+
+test_that("a given upper_bound caps the forecasts of a percentage series", {
+  cache <- tempfile("bound-cache-")
+  on.exit(unlink(cache, recursive = TRUE))
+  set.seed(8)
+  dates <- seq(as.Date("2024-01-01"), by = "day", length.out = 400)
+  raw <- do.call(rbind, lapply(seq_along(dates), function(i) {
+    level <- 3 + 2.5 * sin(i / 30)                 # 0.5 to 5.5
+    data.frame(reference_date = dates[i], lag = 0:20,
+               value = level * (1 - 0.4 * exp(-(0:20) / 3)))
+  }))
+  run <- function(bound) {
+    prepared <- data_preprocessing(raw, "value", "reference_date", "lag", ref_lag = 14,
+                                   lagged_term_list = c(1, 7), smoothed = TRUE,
+                                   upper_bound = bound)
+    suppressMessages(delphirf_nowcast_preprocessed(
+      prepared, testing_start_date = dates[300], test_lag_groups = c("1", "5"), lag_pad = 1,
+      training_days = 200, taus = c(0.1, 0.5, 0.9), smoothed_target = TRUE,
+      model_save_dir = cache))
+  }
+  free <- run(NULL)
+  capped <- run(4)
+  quantiles <- paste0("predicted_tau", c(0.1, 0.5, 0.9))
+  expect_gt(max(as.matrix(free[quantiles])), 4)
+  expect_true(all(as.matrix(capped[quantiles]) <= 4))
+  # The bound only clips: the same fit, returned as pmin(prediction, 4).
+  for (q in quantiles) expect_equal(capped[[q]], pmin(free[[q]], 4))
+  expect_equal(capped[[paste0(quantiles[2], "_working")]], free[[paste0(quantiles[2], "_working")]])
+  expect_true(all(capped$upper_bound == 4))
+})

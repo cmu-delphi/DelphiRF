@@ -92,13 +92,13 @@ backend.}
 
 \item{geo}{Location label. Used only in the model cache file name.}
 
-\item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract
-used by \code{data_preprocessing()}; it also labels the model cache folder.}
+\item{value_type}{\code{"count"} or \code{"fraction"}. Counts use only the first
+\code{value_col}. Fractions use one supplied ratio/percentage column directly,
+or the first two columns as numerator and denominator.}
 
-\item{log1p_scale}{Positive scale \code{a} of the transformation
-\code{log1p(x / a)}. \code{NULL} reads the scale recorded in prepared rows
-(or uses 1 for legacy prepared data). A supplied value must match the scale
-used to transform the data. Predictions are returned as \code{a * expm1(z)}.}
+\item{log1p_scale}{Scale \code{a} of the working-scale transformation
+\code{z = log1p(x / a)}. \code{NULL} (default) is adaptive at the forecast origin;
+see \code{\link[=log1p_scale_at_origin]{log1p_scale_at_origin()}}.}
 
 \item{model_save_dir}{Directory for model cache files. On R 4.0 and later,
 models are stored by default in DelphiRF's platform-specific user cache

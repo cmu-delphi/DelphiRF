@@ -157,3 +157,36 @@ test_that("the wrappers take daily or weekly only, daily by default", {
   raw <- data.frame(reference_date = as.Date("2024-01-06") + 0:2, lag = 1L, value = 1:3)
   expect_error(delphirf_nowcast(raw, temporal_resol = "auto"), "should be one of")
 })
+
+test_that("the high-level functions pass upper_bound to preprocessing", {
+  raw <- data.frame(reference_date = as.Date("2024-01-06") + 7 * 0:2,
+                    lag = rep(7L, 3L), value = c(2.5, 4, 5.5))
+  seen <- new.env(parent = emptyenv())
+  local_mocked_bindings(
+    data_preprocessing = function(df, refd_col, lag_col, ref_lag, upper_bound, ...) {
+      seen$upper_bound <- c(seen$upper_bound, list(upper_bound))
+      data.frame(reference_date = df[[refd_col]],
+                 report_date = df[[refd_col]] + df[[lag_col]],
+                 target_date = df[[refd_col]] + ref_lag,
+                 lag = df[[lag_col]], genuine_event = TRUE)
+    },
+    delphirf_nowcast_preprocessed = function(df, testing_start_date, ...) {
+      tibble::as_tibble(df[df$report_date == testing_start_date, , drop = FALSE])
+    },
+    .package = "DelphiRF"
+  )
+  cache <- tempfile("models-")
+  delphirf_nowcast(raw, temporal_resol = "weekly", upper_bound = 100,
+                   as_of = as.Date("2024-01-27"), model_save_dir = cache)
+  delphirf_backtest(raw, test_dates = as.Date("2024-01-27"), temporal_resol = "weekly",
+                    upper_bound = NA, model_save_dir = cache)
+  delphirf_nowcast(raw, temporal_resol = "weekly", as_of = as.Date("2024-01-27"),
+                   model_save_dir = cache)
+  expect_identical(seen$upper_bound[1:2], list(100, NA_real_))
+  expect_null(seen$upper_bound[[3]])
+  expect_error(delphirf_nowcast(raw, upper_bound = 0), "upper_bound must be")
+  expect_error(delphirf_nowcast(raw, temporal_resol = "weekly", upper_bound = 1,
+                                model_save_dir = cache, as_of = as.Date("2024-01-27"),
+                                testing_start_date = as.Date("2024-01-27")),
+               "wrapper-controlled")
+})

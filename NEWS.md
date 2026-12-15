@@ -21,8 +21,11 @@
 * Predictions on the reporting scale are never negative. For two value columns
   they are also at most 1. Prepared data records this in an `upper_bound`
   column (1 or `NA`). Revisions themselves may still be negative.
-* `exponentiate_preds()` takes `log1p_scale` and `upper_bound`. A bound on
-  one-column data can be set there or in the `upper_bound` column.
+* `exponentiate_preds()` takes `log1p_scale` and `upper_bound`.
+* `data_preprocessing()`, `delphirf_nowcast()` and `delphirf_backtest()` take
+  `upper_bound`. The default `NULL` keeps the bound above (1 for two value
+  columns, none for one). A positive number sets the bound of every row, for
+  example `upper_bound = 100` for a percentage such as NSSP, and `NA` sets none.
 
 ## Breaking changes
 

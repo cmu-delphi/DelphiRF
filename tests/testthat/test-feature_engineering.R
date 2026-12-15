@@ -993,3 +993,28 @@ test_that("add_log_transformed takes one scale per row", {
   expect_error(add_log_transformed(df, log1p_scale = c(1, -1, 2)), "positive")
   expect_error(add_log_transformed(df, log1p_scale = c(1, 2)), "log1p_scale must be")
 })
+
+test_that("upper_bound sets the bound of every row, or keeps the structure's default", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:1, each = 3),
+                    lag = rep(0:2, 2), pct = c(0.4, 2.5, 5.9, 0, 1.2, 3.3),
+                    num = c(1, 2, 3, 0, 1, 2), den = c(10, 10, 10, 10, 10, 10))
+  prep <- function(...) data_preprocessing(raw, refd_col = "ref_date", lag_col = "lag",
+                                           ref_lag = 3, lagged_term_list = c(1, 7),
+                                           smoothed = TRUE, log1p_scale = 1, ...)
+  # One column (a percentage): no bound by default, 100 when given.
+  expect_true(all(is.na(prep(value_col = "pct")$upper_bound)))
+  expect_true(all(prep(value_col = "pct", upper_bound = 100)$upper_bound == 100))
+  # Two columns: 1 by default; a given bound, or NA, overrides it.
+  two <- function(...) suppressWarnings(prep(value_col = c("num", "den"),
+                                             value_type = "fraction", ...))
+  expect_true(all(two()$upper_bound == 1))
+  expect_true(all(two(upper_bound = 0.5)$upper_bound == 0.5))
+  expect_true(all(is.na(two(upper_bound = NA)$upper_bound)))
+  # The bound changes nothing else.
+  bounded <- prep(value_col = "pct", upper_bound = 100)
+  expect_identical(bounded[setdiff(names(bounded), "upper_bound")],
+                   prep(value_col = "pct")[setdiff(names(bounded), "upper_bound")])
+  for (bad in list(0, -1, "100", c(1, 2), NaN)) {
+    expect_error(prep(value_col = "pct", upper_bound = bad), "upper_bound must be")
+  }
+})

@@ -548,6 +548,11 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   when calling [revision_forecast()] or [cv_revision_forecast()] directly,
 #'   prepare the data with `target_as_of_date` at the origin, or re-transform
 #'   them with [add_log_transformed()].
+#' @param upper_bound Upper bound of the reporting-scale predictions, recorded
+#'   in the returned `upper_bound` column. `NULL` (default) follows the input
+#'   structure: 1 for two value columns (a fraction), none for one. A positive
+#'   number sets the bound for every row, for example `100` for a percentage;
+#'   `NA` sets none. Predictions are never negative either way.
 #' @details Lag 7 is always added to `lagged_term_list`, because weekly-change
 #'   features are required downstream. Output rows have `lag < ref_lag`, and
 #'   raw date and lag columns are normalized to `reference_date`, `report_date`,
@@ -579,7 +584,8 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   numerator, 1)`. With two columns the seven-day averages, lagged values and
 #'   targets are built for the numerator and denominator separately (kept in
 #'   the suffixed columns) and then combined into `x` this way. The returned
-#'   `upper_bound` column is `1` for two columns and `NA` (none) for one: the
+#'   `upper_bound` column is `upper_bound` when given, else `1` for two columns
+#'   and `NA` (none) for one: the
 #'   forecasting functions return predictions `a * expm1(z)`, non-negative and,
 #'   where it is set, at most `upper_bound`. For daily data, preprocessing
 #'   retains all seven weekday indicators for reference and report dates;
@@ -596,8 +602,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
                                target_as_of_date = NULL,
                                revision_start_lag = NULL,
                                real_reference_dates_only = FALSE,
-                               log1p_scale = NULL) {
+                               log1p_scale = NULL, upper_bound = NULL) {
   log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
+  upper_bound <- check_upper_bound_arg(upper_bound)
   value_type <- match.arg(value_type, c("count", "fraction"))
   if (!length(value_col)) stop("value_col must name at least one column.", call. = FALSE)
   if (value_type == "count") {
@@ -782,7 +789,9 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
   # Upper bound of predictions on the reporting scale: a two-column fraction
   # lies in [0, 1]; a one-column value has none (NA). Predictions are always
   # non-negative.
-  merged_df$upper_bound <- if (length(value_col) == 2) 1 else NA_real_
+  merged_df$upper_bound <- if (!is.null(upper_bound)) {
+    upper_bound
+  } else if (length(value_col) == 2) 1 else NA_real_
 
   merged_df$inv_log_lag <- 1/(merged_df$lag + 1)
   merged_df <- add_params_for_dates(

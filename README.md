@@ -101,6 +101,7 @@ structured correctly for modeling. Users are required to specify:
     omitted, DelphiRF builds the lookup internally from each reference
     date’s own first raw report.
 -   `log1p_scale`: An optional positive numeric scaling parameter for the `log1p` transformation. By default, the scale is estimated adaptively for each location and forecast origin using strictly positive values available at that origin. Supply a fixed value to override adaptive scaling.
+-   `upper_bound`: An optional upper bound on the reporting-scale predictions. By default it is 1 for numerator and denominator columns and none for one value column. Supply a positive number to set it, for example `upper_bound = 100` for a percentage such as NSSP, or `NA` for no bound.
 
 One requested target lag, `L`, applies to the complete dataset. For a
 reference date `t`, the target matures on `t + L`. If there is no raw
@@ -204,7 +205,7 @@ Predicted quantiles are transformed back to the original reporting scale using
   <i>x̂</i> = <i>a</i> [exp(<i>ẑ</i>) − 1],
 </p>
 
-The returned predictions are constrained to be nonnegative. For fractions constructed from numerator and denominator columns, predictions are additionally bounded above by 1.
+The returned predictions are constrained to be nonnegative. For fractions constructed from numerator and denominator columns, predictions are additionally bounded above by 1. The `upper_bound` argument sets another bound, for example `upper_bound = 100` for a percentage, or `NA` for none; it is recorded in the prepared data's `upper_bound` column.
 
 These constraints apply only to the final predicted values, not to the revisions themselves. Both upward and downward revisions are allowed.
 
