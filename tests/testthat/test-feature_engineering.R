@@ -580,7 +580,16 @@ test_that("data_preprocessing handles multiple value columns correctly", {
     data_preprocessing(df, value_col = c("cases", "deaths"),  suffixes=c("_1", "_1"),
                        refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction"),
     "is the numerator and .* is the denominator"),
-    "Insufficient suffixes provided for numerator and denominator")
+    "Duplicate suffixes provided for numerator and denominator")
+  expect_warning(expect_warning(
+    result_with_extra_suffix <- data_preprocessing(
+      df, value_col = c("cases", "deaths"), suffixes = c("_num", "_denom", "_extra"),
+      refd_col = "ref_date", lag_col = "lag", ref_lag = 7,
+      value_type = "fraction"),
+    "is the numerator and .* is the denominator"),
+    "More than two suffixes provided; only the first two will be used")
+  expect_true(all(c("value_7dav_num", "value_7dav_denom") %in%
+                  names(result_with_extra_suffix)))
   # One column with value_type = "fraction" is a directly supplied rate.
   expect_warning(
     data_preprocessing(df, value_col = c("cases"), refd_col = "ref_date",

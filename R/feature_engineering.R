@@ -606,7 +606,7 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
               call. = FALSE)
     }
     value_col <- value_col[1]
-    if (length(unique(suffixes)) > 1) {
+    if (length(suffixes) > 1) {
       warning("Multiple suffixes provided; only the first one will be used.", call. = FALSE)
     }
     suffixes <- suffixes[1]
@@ -626,13 +626,18 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     }
   }
   if (length(value_col) == 2) {
-    if (length(unique(suffixes)) > length(value_col)) {
-      number_word <- c("one", "two")[[length(value_col)]]
-      warning(sprintf("More than two suffixes provided; only the first %s will be used.", number_word))
-      suffixes <- suffixes[1:length(value_col)]
+    if (length(suffixes) > 2L) {
+      warning("More than two suffixes provided; only the first two will be used.",
+              call. = FALSE)
+      suffixes <- suffixes[1:2]
     }
-    if (length(unique(suffixes)) < length(value_col)) {
-      warning("Insufficient suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used.")
+    if (length(suffixes) < 2L) {
+      warning("Insufficient suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used.",
+              call. = FALSE)
+      suffixes <- c("_num", "_denom")
+    } else if (anyDuplicated(suffixes)) {
+      warning("Duplicate suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used.",
+              call. = FALSE)
       suffixes <- c("_num", "_denom")
     }
   }
