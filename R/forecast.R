@@ -99,6 +99,7 @@ revision_forecast <- function(train_data, test_data, taus,
   taus <- normalize_taus(taus)
   model_backend <- match.arg(model_backend)
   log_shift <- resolve_log_shift(log_shift, train_data, test_data)
+  check_forecast_log_shifts(log_shift, train_data, test_data)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
 
   if (!all(c("report_date", "target_date") %in% names(train_data))) {
@@ -125,7 +126,7 @@ revision_forecast <- function(train_data, test_data, taus,
   }
 
   fit_contract <- forecast_fit_contract(train_data, training_end_date, training_days,
-                                        test_lag_group, temporal_resol)
+                                        test_lag_group, temporal_resol, log_shift)
 
   if (smoothed_target) {
     response <- "log_value_target_7dav"
@@ -249,12 +250,13 @@ finish_forecast <- function(results, taus, response, log_shift, dropped) {
 # (see get_model()); the response, predictors and data are added there.
 # `train_data` holds the training rows after the cutoff filter.
 forecast_fit_contract <- function(train_data, training_end_date, training_days,
-                                  test_lag_group, temporal_resol) {
+                                  test_lag_group, temporal_resol, log_shift = NULL) {
   list(
     training_end_date = as.character(as.Date(training_end_date)),
     training_days = as.numeric(training_days),
     test_lag_group = as.character(test_lag_group),
     temporal_resol = temporal_resol,
+    log_shift = recorded_log_shifts(log_shift, train_data),
     target_lag = if ("target_lag" %in% names(train_data)) {
       sort(unique(as.numeric(train_data$target_lag)))
     } else NA_real_,

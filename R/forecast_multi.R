@@ -69,6 +69,7 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   save_models <- match.arg(save_models)
   log_shift <- resolve_log_shift(log_shift, train_data, test_data)
+  check_forecast_log_shifts(log_shift, train_data, test_data)
   if (!is.list(specs)) stop("specs must be a list of specs.")
   train_data <- as.data.frame(train_data)
   test_data <- as.data.frame(test_data)
@@ -129,11 +130,12 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
     # Only the columns the fit reads (model columns, and those of the fitting
     # contract); values are the same as subsetting every column.
     train <- train_data[rows, intersect(names(train_data), unique(c(
-      FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset, contract_cols))),
+      FIT_BASIC_COLS, params_list, FIT_WEIGHT_COLS, response, offset, contract_cols,
+      if (is.null(log_shift)) "log_shift"))),
       drop = FALSE]
     rownames(train) <- NULL
     fit_contract <- forecast_fit_contract(train, end_date, training_days,
-                                          test_lag_group, temporal_resol)
+                                          test_lag_group, temporal_resol, log_shift)
 
     train <- complete_training_rows(train, params_list, response, offset)
     if (!nrow(train)) {

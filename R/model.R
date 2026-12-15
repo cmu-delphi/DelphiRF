@@ -273,6 +273,26 @@ row_log_shift <- function(log_shift, data) {
   rep(1, nrow(data))
 }
 
+# The scales represented by a prepared frame, for model contracts and
+# forecast-only compatibility checks.
+recorded_log_shifts <- function(log_shift, data) {
+  sort(unique(row_log_shift(log_shift, data)))
+}
+
+# A cached model can forecast only rows transformed on a scale represented in
+# its training data. Multiple scales are valid for a pooled fit, but a later
+# adaptive scale for the same series requires re-transforming and refitting.
+check_forecast_log_shifts <- function(log_shift, train_data, test_data) {
+  training <- recorded_log_shifts(log_shift, train_data)
+  testing <- recorded_log_shifts(log_shift, test_data)
+  if (any(!testing %in% training)) {
+    stop("The test data's log_shift was not used to transform this model's training data. ",
+         "Use the saved fit_contract$log_shift when preprocessing forecast-only data, ",
+         "or refit the model for the new adaptive scale.", call. = FALSE)
+  }
+  invisible(training)
+}
+
 # One scale, or one per row of an `n`-row frame.
 check_row_log_shift <- function(log_shift, n) {
   if (length(log_shift) == n && length(log_shift) != 1L) {

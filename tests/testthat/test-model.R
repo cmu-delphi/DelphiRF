@@ -1163,8 +1163,10 @@ test_that("changing the scale a invalidates cached models", {
       model_save_dir = cache, train_models = train_models))
   }
   first <- run(1, TRUE)
-  n_files <- length(list.files(cache, recursive = TRUE))
+  model_files <- list.files(cache, pattern = "[.]rds$", recursive = TRUE, full.names = TRUE)
+  n_files <- length(model_files)
   expect_gt(n_files, 0)
+  expect_identical(attr(readRDS(model_files[[1]]), "fit_contract")$log_shift, 1)
   # Same scale: the cached model is found and loaded, no warning.
   expect_no_warning(again <- run(1, FALSE))
   expect_equal(again$predicted_tau0.5, first$predicted_tau0.5)
@@ -1174,4 +1176,16 @@ test_that("changing the scale a invalidates cached models", {
   expect_warning(other <- run(10, FALSE), "does not exist; training new model")
   expect_gt(length(list.files(cache, recursive = TRUE)), n_files)
   expect_equal(other$predicted_tau0.5, run(10, TRUE)$predicted_tau0.5)
+})
+
+test_that("forecast-only rows must use a scale represented in model training", {
+  train <- single_lag_train(20, seed = 17)
+  test <- train[1:2, ]
+  train$log_shift <- 1
+  test$log_shift <- 2
+  expect_error(
+    revision_forecast(train, test, taus = 0.5, smoothed_target = FALSE,
+                      params_list = "log_value_7dav", revision_offset = FALSE),
+    "test data's log_shift"
+  )
 })
