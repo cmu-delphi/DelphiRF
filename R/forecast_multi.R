@@ -199,15 +199,25 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
   } else {
     lapply(specs, run_one)
   }
-  # A worker that dies (rather than raising an R error) returns a try-error.
-  out <- lapply(fitted, function(x) {
-    if (inherits(x, "try-error")) simpleError(as.character(x)) else x$result
+  # Do not mix conditions into the list of successful forecast tables. Wait
+  # for all workers, then fail the batch once with every failed spec identified.
+  failures <- lapply(fitted, function(x) {
+    if (inherits(x, "try-error")) return(simpleError(as.character(x)))
+    if (is.list(x) && inherits(x$result, "error")) return(x$result)
+    NULL
   })
+  failed <- which(!vapply(failures, is.null, logical(1)))
+  if (length(failed)) {
+    details <- vapply(failed, function(i) {
+      sprintf("spec %d: %s", i, conditionMessage(failures[[i]]))
+    }, character(1))
+    stop(sprintf("%d batch fit(s) failed: %s",
+                 length(failed), paste(details, collapse = "; ")), call. = FALSE)
+  }
+  out <- lapply(fitted, `[[`, "result")
   if (identical(save_models, "bundle")) {
     bundle <- unlist(
-      lapply(fitted, function(x) {
-        if (is.list(x) && !inherits(x, "try-error")) x$bundled
-      }),
+      lapply(fitted, `[[`, "bundled"),
       recursive = FALSE
     )
     if (length(bundle)) save_model_atomically(bundle, file.path(model_save_dir, bundle_name))

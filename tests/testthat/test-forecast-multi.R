@@ -21,15 +21,14 @@ test_that("revision_forecast_multi matches separate revision_forecast calls", {
   }
 })
 
-test_that("revision_forecast_multi returns errors in their spec positions", {
+test_that("revision_forecast_multi reports failed specs as a batch error", {
   fixture <- make_multifit_fixture()
   fixture$specs[[2L]]$train_rows <- fixture$specs[[2L]]$train_rows[1:5]
 
-  actual <- run_multifit_fixture(fixture, save_models = "none")
-
-  expect_s3_class(actual[[1L]], "tbl_df")
-  expect_s3_class(actual[[2L]], "error")
-  expect_match(conditionMessage(actual[[2L]]), "Not enough data to train")
+  expect_error(
+    run_multifit_fixture(fixture, save_models = "none"),
+    "1 batch fit\\(s\\) failed: spec 2: Not enough data to train"
+  )
 })
 
 test_that("revision_forecast_multi returns an empty tibble when training rows are incomplete", {
