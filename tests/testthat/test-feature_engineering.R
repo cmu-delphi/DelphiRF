@@ -1062,3 +1062,26 @@ test_that("single-column bounds are applied before smoothing and lagged features
   expect_true(all(bounded$value_raw <= 10, na.rm = TRUE))
   expect_true(all(bounded$value_7dav <= 10, na.rm = TRUE))
 })
+
+test_that("the one-column fraction warning states whether a bound applies", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:1, each = 3),
+                    lag = rep(0:2, 2), pct = c(0.4, 2.5, 5.9, 0, 1.2, 3.3))
+  messages <- function(...) {
+    seen <- character()
+    withCallingHandlers(
+      data_preprocessing(raw, "pct", "ref_date", "lag", ref_lag = 3, lagged_term_list = c(1, 7),
+                         value_type = "fraction", smoothed = TRUE, log1p_scale = 1, ...),
+      warning = function(w) {
+        seen <<- c(seen, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      })
+    seen[startsWith(seen, "A one-column fraction")]
+  }
+  expect_identical(messages(), paste0("A one-column fraction is used directly as the supplied ",
+                                      "ratio or percentage; it is not rescaled or bounded."))
+  expect_identical(messages(upper_bound = NA), messages())
+  expect_identical(messages(upper_bound = 100),
+                   paste0("A one-column fraction is used directly as the supplied ratio or ",
+                          "percentage; it is not rescaled, and values above upper_bound = 100 ",
+                          "are capped."))
+})

@@ -629,8 +629,13 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
       value_col <- value_col[1:2]
     }
     if (length(value_col) == 1) {
-      warning("A one-column fraction is used directly as the supplied ratio or percentage; it is not rescaled or bounded.",
-              call. = FALSE)
+      warning(if (is.null(upper_bound) || is.na(upper_bound)) {
+        "A one-column fraction is used directly as the supplied ratio or percentage; it is not rescaled or bounded."
+      } else {
+        sprintf(paste0("A one-column fraction is used directly as the supplied ratio or percentage; ",
+                       "it is not rescaled, and values above upper_bound = %s are capped."),
+                format(upper_bound))
+      }, call. = FALSE)
       suffixes <- ""
     } else {
       warning(sprintf("For value_type = \"fraction\", \"%s\" is the numerator and \"%s\" is the denominator.",
