@@ -569,12 +569,12 @@ test_that("data_preprocessing handles multiple value columns correctly", {
   expect_warning(
     data_preprocessing(df, value_col = c("cases", "deaths"), refd_col = "ref_date",
                        lag_col = "lag", ref_lag = 7, value_type = "count"),
-    "\"cases\" is interpreted as the numerator and \"deaths\" as the denominator"
+    "uses only the first value_col"
     )
   expect_warning(
     data_preprocessing(df, value_col = c("cases", "deaths", "extra"),
                        suffixes=c("_1", "_2"), refd_col = "ref_date", lag_col = "lag", ref_lag = 7, value_type = "fraction"),
-    "More than two value column names provided; only the first two will be used as numerator and denominator."
+    "uses only the first two value_col entries"
     )
   expect_warning(
     data_preprocessing(df, value_col = c("cases", "deaths"),  suffixes=c("_1", "_1"),
@@ -582,15 +582,17 @@ test_that("data_preprocessing handles multiple value columns correctly", {
     "Insufficient suffixes provided for numerator and denominator; default suffixes '_num' and '_denom' will be used."
   )
   # One column with value_type = "fraction" is a directly supplied rate.
-  expect_no_warning(
+  expect_warning(
     data_preprocessing(df, value_col = c("cases"), refd_col = "ref_date",
-                       lag_col = "lag", ref_lag = 7, value_type = "fraction")
+                       lag_col = "lag", ref_lag = 7, value_type = "fraction"),
+    "used directly as the supplied ratio or percentage"
   )
   expect_warning(
-    data_preprocessing(df, value_col = c("cases", "deaths"), refd_col = "ref_date",
-                       lag_col = "lag", ref_lag = 7, value_type = "count"),
-    "forecasts their ratio cases / max\\(deaths, cases, 1\\), not a count"
+    count_result <- data_preprocessing(df, value_col = c("cases", "deaths"), refd_col = "ref_date",
+                                       lag_col = "lag", ref_lag = 7, value_type = "count"),
+    "remaining columns are ignored"
   )
+  expect_false(any(grepl("_num$|_denom$", names(count_result))))
 
   # For count data
   result_df <- data_preprocessing(df, value_col = c("cases"), refd_col = "ref_date", lag_col = "lag",
@@ -895,13 +897,14 @@ test_that("the default log_shift is the median positive release below the target
   expect_equal(adaptive_log_shift(c(0, 0, NA)), 1)
 })
 
-test_that("one value column is used as given, whatever value_type says", {
+test_that("a one-column fraction is used directly as a ratio or percentage", {
   # A percentage between 0 and 6, as NSSP reports: nothing is rescaled or clamped.
   raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:1, each = 3),
                     lag = rep(0:2, 2), pct = c(0.4, 2.5, 5.9, 0, 1.2, 3.3))
-  as_fraction <- data_preprocessing(raw, "pct", "ref_date", "lag", ref_lag = 3,
-                                    lagged_term_list = c(1, 7), value_type = "fraction",
-                                    smoothed = TRUE, log_shift = 0.5)
+  expect_warning(as_fraction <- data_preprocessing(
+    raw, "pct", "ref_date", "lag", ref_lag = 3,
+    lagged_term_list = c(1, 7), value_type = "fraction",
+    smoothed = TRUE, log_shift = 0.5), "used directly")
   as_count <- data_preprocessing(raw, "pct", "ref_date", "lag", ref_lag = 3,
                                  lagged_term_list = c(1, 7), value_type = "count",
                                  smoothed = TRUE, log_shift = 0.5)
@@ -911,6 +914,17 @@ test_that("one value column is used as given, whatever value_type says", {
   expect_equal(unique(first$value_target), 5.9)
   expect_equal(first$log_value_raw, log1p(first$value_raw / 0.5))
   expect_true(all(is.na(as_fraction$upper_bound)))
+})
+
+test_that("negative raw values enter the normal missing-value path", {
+  raw <- data.frame(ref_date = rep(as.Date("2024-01-01"), 4), lag = 0:3,
+                    value = c(2, -1, 4, 5))
+  out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 4,
+                            lagged_term_list = c(1, 7), smoothed = TRUE,
+                            value_type = "count", log_shift = 1)
+  at_negative <- out[out$lag == 1, ]
+  expect_false(at_negative$genuine_event)
+  expect_equal(at_negative$value_raw, 2)
 })
 
 test_that("a fixed scale of 1 reproduces log(x + 1) for one value column", {

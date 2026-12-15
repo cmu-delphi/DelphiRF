@@ -132,11 +132,13 @@ Monday through Saturday and omits Sunday from each set as the baseline
 category.
 
 DelphiRF models each value on the working scale `z = log1p(x / a)`.
-With one value column, `x` is that column as given, whether it is a count, a
-proportion or a percentage: nothing is rescaled or clamped. With numerator and
-denominator columns (non-negative counts), `x = numerator / max(denominator,
-numerator, 1)`, built after the seven-day averages, lags and targets of each
-component. By default the scale `a` is adaptive: per location and forecast
+`value_type = "count"` uses the first value column. `value_type = "fraction"`
+uses one supplied ratio or percentage column directly, or the first two value
+columns as numerator and denominator, with
+`x = numerator / max(denominator, numerator, 1)` built after the seven-day
+averages, lags and targets of each component. Extra columns are ignored with a
+warning. Negative raw values become `NA` and follow the usual missing-value
+handling. By default the scale `a` is adaptive: per location and forecast
 origin, the median positive `x` of the releases reported by the origin
 (`adaptive_log_shift()`), so later releases never affect it and rescaling the
 input rescales the forecasts alike. Pass `log_shift = <number>` to fix it.
@@ -146,9 +148,7 @@ Revisions themselves may be negative (a later release below an earlier
 one); only the final predictions on the reporting scale are constrained. With
 `a = 1`, one value column reproduces the earlier `log(x + 1)` features, but two
 columns do not reproduce the earlier `log(num + 1) - log(denom + 1)`: that
-transformation was replaced and is not available. `value_type` does not affect
-any of this; it only labels the model-cache folders. Two value columns with
-`value_type = "count"` give a warning and are forecast as their ratio.
+transformation was replaced and is not available.
 
 For example, ma\_dph is a count-based dataset containing the 7-day
 moving average of daily reported COVID-19 confirmed cases in MA.
@@ -238,7 +238,7 @@ To forecast an already prepared reporting triangle using
 -   `df`: A **data frame** containing the input data.
 -   `testing_start_date`: A **Date** object giving the forecast origin
     (e.g., `as.Date("2021-12-06")`).
--   `value_type`: a label used only in model cache folder names; it does not change the model.
+-   `value_type`: `"count"` uses the first value column; `"fraction"` uses one ratio/percentage column or the first two columns as numerator and denominator.
 
 Training rows are releases reported by the origin,
 `report_date <= testing_start_date`, whose target matured inside the

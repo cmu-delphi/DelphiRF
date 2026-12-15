@@ -30,9 +30,11 @@ bind_nowcast_results <- function(results, dropped) {
 # Check a raw revision archive: a data frame with the value, reference-date and
 # lag columns, valid dates and whole non-negative lags. Returns the archive
 # with numeric lags and the reference and report dates of its rows.
-validate_archive <- function(data, value_col, refd_col, lag_col) {
+validate_archive <- function(data, value_col, value_type, refd_col, lag_col) {
   if (!is.data.frame(data)) stop("data must be a data frame.", call. = FALSE)
-  required <- unique(c(value_col, refd_col, lag_col))
+  if (!length(value_col)) stop("value_col must name at least one column.", call. = FALSE)
+  used_value_col <- if (value_type == "count") value_col[1] else value_col[seq_len(min(2, length(value_col)))]
+  required <- unique(c(used_value_col, refd_col, lag_col))
   missing <- setdiff(required, names(data))
   if (length(missing)) {
     stop("data is missing required column(s): ", paste(missing, collapse = ", "),
@@ -186,7 +188,7 @@ delphirf_nowcast <- function(
   model_backend <- match.arg(model_backend)
   dots <- list(...)
   validate_nowcast_dots(dots)
-  archive <- validate_archive(data, value_col, refd_col, lag_col)
+  archive <- validate_archive(data, value_col, value_type, refd_col, lag_col)
 
   if (is.null(as_of)) as_of <- max(archive$report_date)
   as_of <- as_delphirf_date(as_of, "as_of")
@@ -246,7 +248,7 @@ delphirf_backtest <- function(
   if (!length(test_dates)) stop("test_dates must contain at least one date.",
                                 call. = FALSE)
   test_dates <- sort(unique(test_dates))
-  archive <- validate_archive(data, value_col, refd_col, lag_col)
+  archive <- validate_archive(data, value_col, value_type, refd_col, lag_col)
   archive_end <- max(archive$report_date)
   if (any(test_dates > archive_end)) {
     stop("test_dates cannot be later than the latest report date in data (",

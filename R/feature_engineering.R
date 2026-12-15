@@ -569,10 +569,13 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   is non-genuine, but its observed component can affect later constructed
 #'   features. [delphirf_nowcast_preprocessed()] can independently retain only
 #'   genuine rows for
-#'   training and testing. Values are modelled on the working scale
-#'   `z = log1p(x / a)`, with `a = log_shift`, where `x` is the single value
-#'   column as given (no rescaling or clamping), or, for numerator and
-#'   denominator columns (non-negative counts), `numerator / max(denominator,
+#'   training and testing. Negative raw values are first changed to `NA` and
+#'   follow the same missing-value handling. With `value_type = "count"`, only
+#'   the first value column is used. With `value_type = "fraction"`, one column
+#'   is used directly as a ratio or percentage; two columns are treated as
+#'   numerator and denominator. Values are modelled on the working scale
+#'   `z = log1p(x / a)`, with `a = log_shift`, where `x` is that selected single
+#'   column, or, for numerator and denominator columns, `numerator / max(denominator,
 #'   numerator, 1)`. With two columns the seven-day averages, lagged values and
 #'   targets are built for the numerator and denominator separately (kept in
 #'   the suffixed columns) and then combined into `x` this way. The returned
@@ -595,30 +598,34 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
                                real_reference_dates_only = FALSE,
                                log_shift = NULL) {
   log_shift <- check_log_shift(log_shift, allow_null = TRUE)
-  # The input structure, not value_type, decides how values are modelled: one
-  # column is used as given; two columns are a numerator and a denominator.
-  if (length(value_col) > 2) {
-    warning("More than two value column names provided; only the first two will be used as numerator and denominator.")
-    value_col <- value_col[1:2]
-  }
-  if (length(value_col) == 2 && identical(value_type, "count")) {
-    warning(sprintf(paste0(
-      "value_type = \"count\" was given with two value columns. \"%s\" is ",
-      "interpreted as the numerator and \"%s\" as the denominator, and the model ",
-      "forecasts their ratio %s / max(%s, %s, 1), not a count."),
-      value_col[1], value_col[2], value_col[1], value_col[2], value_col[1]),
-      call. = FALSE)
-  }
-  if (length(value_col) == 1) {
-    # Suffixes only name the numerator and denominator columns; with one
-    # column they are unused. The warnings match earlier releases.
-    if (identical(value_type, "fraction")) {
-      suffixes <- c("")
-    } else {
-      if (length(unique(suffixes)) > 1) warning("Multiple suffixes provided; only the first one will be used.")
-      suffixes <- suffixes[1]
+  value_type <- match.arg(value_type, c("count", "fraction"))
+  if (!length(value_col)) stop("value_col must name at least one column.", call. = FALSE)
+  if (value_type == "count") {
+    if (length(value_col) > 1) {
+      warning("value_type = \"count\" uses only the first value_col; the remaining columns are ignored.",
+              call. = FALSE)
     }
+    value_col <- value_col[1]
+    if (length(unique(suffixes)) > 1) {
+      warning("Multiple suffixes provided; only the first one will be used.", call. = FALSE)
+    }
+    suffixes <- suffixes[1]
   } else {
+    if (length(value_col) > 2) {
+      warning("value_type = \"fraction\" uses only the first two value_col entries.",
+              call. = FALSE)
+      value_col <- value_col[1:2]
+    }
+    if (length(value_col) == 1) {
+      warning("A one-column fraction is used directly as the supplied ratio or percentage; it is not rescaled or bounded.",
+              call. = FALSE)
+      suffixes <- ""
+    } else {
+      warning(sprintf("For value_type = \"fraction\", \"%s\" is the numerator and \"%s\" is the denominator.",
+                      value_col[1], value_col[2]), call. = FALSE)
+    }
+  }
+  if (length(value_col) == 2) {
     if (length(unique(suffixes)) > length(value_col)) {
       number_word <- c("one", "two")[[length(value_col)]]
       warning(sprintf("More than two suffixes provided; only the first %s will be used.", number_word))
@@ -649,6 +656,13 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
   # is excluded entirely. Missing rows within a usable episode remain in the
   # input so fill_missing_updates() can carry the preceding value forward.
   spec$check_reports(df, value_col, refd_col, lag_col)
+  # Negative raw values are unusable observations. Treat them like other
+  # missing raw values so genuine-event marking, filling, target construction
+  # and complete-case filtering all use the package's existing NA path.
+  for (column in value_col) {
+    negative <- !is.na(df[[column]]) & df[[column]] < 0
+    df[[column]][negative] <- NA_real_
+  }
   raw_reference_dates <- spec$as_reference_date(as.Date(df[[refd_col]]))
   usable_rows <- stats::complete.cases(df[, value_col, drop = FALSE])
   eligible_reference_dates <- unique(raw_reference_dates[
