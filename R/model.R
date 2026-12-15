@@ -56,23 +56,19 @@ rearrange_quantile_predictions <- function(predictions) {
   t(apply(predictions, 1L, sort, na.last = TRUE))
 }
 
-#' Generate and optionally evaluate predictions from a fitted model
+#' Generate predictions from a fitted model
 #'
-#' @param test_data Data frame containing model predictors and, when evaluated,
-#'   the response column.
+#' @param test_data Data frame containing model predictors.
 #' @param taus Numeric vector of quantile levels. Duplicate levels are removed
 #'   while preserving first-occurrence order.
 #' @param covariates Character vector naming predictor columns.
-#' @param response Character scalar naming the response column.
 #' @param obj A fitted model object supporting [stats::predict()].
-#' @param make_evaluation Logical; when `TRUE`, add `wis_working`, the WIS on
-#'   the model's working (log) scale.
 #' @return A tibble containing the input prediction rows, fitted quantiles,
-#'   model metadata, and optionally `wis_working`.
+#'   and model metadata. Reporting-scale evaluation is added by the forecasting
+#'   functions after predictions are transformed back to reported units.
 #' @importFrom stats predict coef
 #' @export
-get_prediction <- function(test_data, taus, covariates, response, obj,
-                           make_evaluation = TRUE) {
+get_prediction <- function(test_data, taus, covariates, obj) {
   taus <- normalize_taus(taus)
   # Ensure model object exists before prediction
   if (is.null(obj)) {
@@ -101,15 +97,6 @@ get_prediction <- function(test_data, taus, covariates, response, obj,
     y_hat_all[, tau_order] <- ordered_predictions
   }
   test_data[paste0("predicted_tau", as.character(taus))] = y_hat_all
-
-  # Perform evaluation if requested
-  if (make_evaluation) {
-    if (!(response %in% colnames(test_data))) {
-      stop("Cannot evaluate predictions: response column '", response,
-           "' is missing from test_data.")
-    }
-    test_data <- evaluate(test_data, taus, response = response, column = "wis_working")
-  }
 
   # Add metadata columns to test data
   test_data$gamma <- attr(obj, "gamma")

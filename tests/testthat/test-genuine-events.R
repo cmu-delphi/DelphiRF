@@ -151,7 +151,7 @@ test_that("cross-validation applies genuine-event switches before fitting", {
     revision_forecast = function(train_data, test_data, ...) {
       seen$training[[length(seen$training) + 1L]] <- train_data$genuine_event
       seen$testing[[length(seen$testing) + 1L]] <- test_data$genuine_event
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )

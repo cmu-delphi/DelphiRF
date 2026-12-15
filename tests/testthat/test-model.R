@@ -291,7 +291,7 @@ test_that("duplicate quantile levels are fitted and predicted only once", {
   )
   result <- get_prediction(
     test_data, taus = c(0.5, 0.1, 0.5, 0.1),
-    covariates = c("first", "second"), response = "response", obj = fit
+    covariates = c("first", "second"), obj = fit
   )
   expect_equal(
     grep("^predicted_tau", names(result), value = TRUE),
@@ -382,10 +382,10 @@ test_that("testing making predictions", {
   obj <- get_model(model_file_name, train_data, covariates, response, tau,
                    lambda, gamma, "glpk", train_models=TRUE)
 
-  expect_error(get_prediction(test_data, tau, covariates, response, NULL),
+  expect_error(get_prediction(test_data, tau, covariates, NULL),
                "Model not found. Ensure the model is trained or loaded before prediction.")
 
-  result <- get_prediction(test_data, tau, covariates, response, obj)
+  result <- get_prediction(test_data, tau, covariates, obj)
 
   expect_s3_class(result, "tbl_df")
   expect_true("predicted_tau0.5" %in% colnames(result))
@@ -699,7 +699,7 @@ test_that("cross-validation respects its training window", {
         train_data$target_date
       seen$validation_target_dates[[length(seen$validation_target_dates) + 1L]] <-
         test_data$target_date
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
@@ -741,13 +741,12 @@ test_that("get_prediction returns monotone quantiles", {
     },
     .package = "DelphiRF"
   )
-  result <- get_prediction(test_data, c(.1, .2, .5, .8, .9), "x", "truth",
-                           fake_model, make_evaluation = FALSE)
+  result <- get_prediction(test_data, c(.1, .2, .5, .8, .9), "x", fake_model)
   expect_equal(as.numeric(result[1, paste0("predicted_tau", c(.1,.2,.5,.8,.9))]),
                c(0.1, 0.2, 0.3, 0.4, 0.9))
 })
 
-test_that("forecasts carry WIS on both the working and the reporting scale", {
+test_that("forecasts carry WIS only on the reporting scale", {
   cache <- tempfile("wis-cache-")
   on.exit(unlink(cache, recursive = TRUE))
   train <- single_lag_train(60, seed = 3, level = 5)
@@ -763,15 +762,13 @@ test_that("forecasts carry WIS on both the working and the reporting scale", {
     expect_false("wis" %in% names(result))
     working <- as.matrix(result[paste0("predicted_tau", taus, "_working")])
     reporting <- as.matrix(result[paste0("predicted_tau", taus)])
-    truth <- result$log_value_target
-    truth_reporting <- pmax(scale$shift * expm1(truth), 0)
+    truth_reporting <- pmax(scale$shift * expm1(result$log_value_target), 0)
     if (!is.na(scale$bound)) truth_reporting <- pmin(truth_reporting, scale$bound)
     expect_equal(reporting, pmin(pmax(scale$shift * expm1(working), 0),
                                  if (is.na(scale$bound)) Inf else scale$bound),
                  ignore_attr = TRUE)
+    expect_false("wis_working" %in% names(result))
     for (i in seq_len(nrow(result))) {
-      expect_equal(result$wis_working[i],
-                   weighted_interval_score(taus, working[i, ] - truth[i]))
       expect_equal(result$wis_reporting[i],
                    weighted_interval_score(taus, reporting[i, ] - truth_reporting[i]))
     }
@@ -802,7 +799,7 @@ test_that("cross-validation writes fold models to a temporary directory", {
     revision_forecast = function(train_data, test_data, model_save_dir, ...) {
       seen$dir <- model_save_dir
       dir.create(model_save_dir, recursive = TRUE, showWarnings = FALSE)
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
@@ -844,7 +841,7 @@ test_that("cross-validation assigns balanced folds from eligible test-lag rows",
         train = train_data,
         validation = test_data
       )
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
@@ -888,7 +885,7 @@ test_that("cross-validation handles fewer eligible rows than requested folds", {
     revision_forecast = function(train_data, test_data, ...) {
       calls <<- calls + 1L
       expect_equal(nrow(test_data), 1L)
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
@@ -912,8 +909,38 @@ test_that("cross-validation handles fewer eligible rows than requested folds", {
     ),
     "No rows are eligible"
   )
-  expect_true(is.na(result$scores$mean_wis_working))
+  expect_true(is.na(result$scores$mean_wis_reporting))
   expect_equal(calls, 3L)
+})
+
+test_that("cross-validation supports all-row and equal-location aggregation", {
+  df <- data.frame(
+    reference_date = as.Date("2024-01-01") + 0:19,
+    report_date = as.Date("2024-01-08") + 0:19,
+    target_date = as.Date("2024-01-08") + 0:19,
+    lag = 7L,
+    geo_value = c(rep("large", 15), rep("small", 5))
+  )
+  local_mocked_bindings(
+    revision_forecast = function(train_data, test_data, ...) {
+      data.frame(
+        geo_value = test_data$geo_value,
+        wis_reporting = ifelse(test_data$geo_value == "large", 1, 10)
+      )
+    },
+    .package = "DelphiRF"
+  )
+  run <- function(aggregation) cv_revision_forecast(
+    df, test_lag = 7L, taus = 0.5,
+    lambda_candidates = 0.1, gamma_candidates = 0.1,
+    lag_pad_candidates = 0L, n_folds = 2,
+    genuine_training = FALSE, genuine_testing = FALSE,
+    score_aggregation = aggregation
+  )$scores$mean_wis_reporting
+
+  expect_equal(run("all_rows"), 3.25)
+  expect_equal(run("equal_locations"), 5.5)
+  expect_error(run("unknown"), "should be one of")
 })
 
 test_that("training rows whose target matures after the training end date are dropped", {

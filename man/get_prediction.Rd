@@ -2,37 +2,25 @@
 % Please edit documentation in R/model.R
 \name{get_prediction}
 \alias{get_prediction}
-\title{Generate and optionally evaluate predictions from a fitted model}
+\title{Generate predictions from a fitted model}
 \usage{
-get_prediction(
-  test_data,
-  taus,
-  covariates,
-  response,
-  obj,
-  make_evaluation = TRUE
-)
+get_prediction(test_data, taus, covariates, obj)
 }
 \arguments{
-\item{test_data}{Data frame containing model predictors and, when evaluated,
-the response column.}
+\item{test_data}{Data frame containing model predictors.}
 
 \item{taus}{Numeric vector of quantile levels. Duplicate levels are removed
 while preserving first-occurrence order.}
 
 \item{covariates}{Character vector naming predictor columns.}
 
-\item{response}{Character scalar naming the response column.}
-
 \item{obj}{A fitted model object supporting \code{\link[stats:predict]{stats::predict()}}.}
-
-\item{make_evaluation}{Logical; when \code{TRUE}, add \code{wis_working}, the WIS on
-the model's working (log) scale.}
 }
 \value{
 A tibble containing the input prediction rows, fitted quantiles,
-model metadata, and optionally \code{wis_working}.
+and model metadata. Reporting-scale evaluation is added by the forecasting
+functions after predictions are transformed back to reported units.
 }
 \description{
-Generate and optionally evaluate predictions from a fitted model
+Generate predictions from a fitted model
 }

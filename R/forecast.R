@@ -63,9 +63,8 @@
 #' @template training_days-template
 #'
 #' @return A tibble containing forecasts and, when the completed revision value
-#'   is available, evaluation scores: `wis_working`, the WIS on the model's
-#'   working (log) scale, and `wis_reporting`, the WIS of the reporting-scale
-#'   predictions against the target on the reporting scale. It is empty when
+#'   is available, `wis_reporting`, the WIS of the reporting-scale predictions
+#'   against the target in reported units. It is empty when
 #'   `make_predictions` is `FALSE` or no test row has all its predictors.
 #'   Test rows left out because a predictor is missing are listed, with the
 #'   reason, in the `"dropped_test_rows"` attribute (see
@@ -171,8 +170,7 @@ revision_forecast <- function(train_data, test_data, taus,
       # and saved, and this group then has no forecasts.
       if (make_predictions && nrow(test_data)) {
         test_data_list <- append(test_data_list, list(
-          get_prediction(test_data, taus, params_list, response, obj,
-                         make_evaluation=TRUE)
+          get_prediction(test_data, taus, params_list, obj)
         ))
       }
     }
@@ -383,9 +381,10 @@ validate_training_end_date <- function(training_end_date, default,
 #' neighbouring lags. The folds are not ordered in time: a validation fold can
 #' lie between training rows. The function is intended for hyperparameter
 #' tuning within one training window, not for prospective evaluation.
-#' Candidates are compared by mean `wis_working`, the WIS on the working (log)
-#' scale. If fewer validation rows than requested folds are available, the
-#' number of folds is reduced to the number of eligible rows with a warning.
+#' Candidates are compared by `wis_reporting`, the WIS in reported units,
+#' aggregated over all validation rows or with equal weight per location. If
+#' fewer validation rows than requested folds are available, the number of
+#' folds is reduced to the number of eligible rows with a warning.
 #'
 #' Fold models are tuning by-products: unless `model_save_dir` is given, they
 #' are written to a temporary directory that is removed when the function
@@ -412,6 +411,11 @@ validate_training_end_date <- function(training_end_date, default,
 #'   when `TRUE`, or the unsmoothed target response when `FALSE`.
 #' @param temporal_resol Character; either "daily" or "weekly" resolution.
 #' @param n_folds Integer, number of cross-validation folds.
+#' @param score_aggregation How to aggregate reporting-scale WIS across
+#'   validation rows. `"all_rows"` (default) averages every scored row together.
+#'   `"equal_locations"` first averages within each `geo_value`, then averages
+#'   those location scores so every location has equal weight. With no
+#'   `geo_value` column, the data are treated as one location.
 #' @param genuine_training Logical; if `TRUE`, use only rows whose
 #'   `genuine_event` value is `TRUE` in each cross-validation training fold.
 #' @param genuine_testing Logical; if `TRUE`, use only rows whose
@@ -439,7 +443,7 @@ validate_training_end_date <- function(training_end_date, default,
 #' @return A list with `best_lambda`, `best_gamma` and `best_lag_pad`, the
 #'   combination with the lowest mean WIS across folds (all three `NULL` when
 #'   no combination could be scored), and `scores`, a data frame with one row
-#'   per candidate: `lambda`, `gamma`, `lag_pad` and `mean_wis_working`
+#'   per candidate: `lambda`, `gamma`, `lag_pad` and `mean_wis_reporting`
 #'   (`NA` when the candidate could not be scored).
 #'
 #' @importFrom dplyr filter
@@ -470,8 +474,10 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
                                  revision_offset = TRUE,
                                  extras_penalty = c("fixed", "pivotal"),
                                  extras_c = 1.1,
-                                 extras_clip = NULL) {
+                                 extras_clip = NULL,
+                                 score_aggregation = c("all_rows", "equal_locations")) {
   taus <- normalize_taus(taus)
+  score_aggregation <- match.arg(score_aggregation)
   model_backend <- match.arg(model_backend)
   extras <- check_extras_options(extras_penalty, extras_c, extras_clip, model_backend)
   log1p_scale <- resolve_log1p_scale(log1p_scale, df)
@@ -553,7 +559,7 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
     for (gamma in gamma_candidates) {
       for (lag_pad in lag_pad_candidates){
 
-        scores <- c()
+        scored_rows <- list()
         for (fold in seq_len(effective_n_folds)) {
           validation_data <- validation_pool[folds == fold, , drop = FALSE]
           training_data <- df[
@@ -596,17 +602,37 @@ cv_revision_forecast <- function(df, test_lag, taus=TAUS,
             extras_clip = extras$clip
           )
 
-          scores <- c(scores, mean(results$wis_working, na.rm=TRUE))
+          if (nrow(results) && "wis_reporting" %in% names(results)) {
+            keep_cols <- intersect(c("wis_reporting", "geo_value"), names(results))
+            scored_rows[[length(scored_rows) + 1L]] <- results[keep_cols]
+          }
         }
 
-        avg_score <- if (length(scores)) {
-          mean(scores, na.rm = TRUE)
+        scored <- dplyr::bind_rows(scored_rows)
+        avg_score <- if (nrow(scored)) {
+          scored <- scored[is.finite(scored$wis_reporting), , drop = FALSE]
+          if (!nrow(scored)) {
+            NA_real_
+          } else if (score_aggregation == "equal_locations" &&
+                     "geo_value" %in% names(scored)) {
+            if (anyNA(scored$geo_value)) {
+              stop("score_aggregation = \"equal_locations\" requires non-missing geo_value.",
+                   call. = FALSE)
+            }
+            location_scores <- vapply(
+              split(scored$wis_reporting, as.character(scored$geo_value), drop = TRUE),
+              mean, numeric(1)
+            )
+            mean(location_scores)
+          } else {
+            mean(scored$wis_reporting)
+          }
         } else {
           NA_real_
         }
         candidate_scores[[length(candidate_scores) + 1L]] <- data.frame(
           lambda = lambda, gamma = gamma, lag_pad = lag_pad,
-          mean_wis_working = if (is.finite(avg_score)) avg_score else NA_real_)
+          mean_wis_reporting = if (is.finite(avg_score)) avg_score else NA_real_)
 
         if (is.na(avg_score)) {
           avg_score <- Inf

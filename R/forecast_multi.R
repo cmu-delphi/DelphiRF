@@ -182,7 +182,7 @@ revision_forecast_multi <- function(train_data, test_data, specs, taus,
         }
         if (spec_predict && nrow(test)) {
           results[[length(results) + 1L]] <- get_prediction(
-            test, spec_taus, params_list, response, obj, make_evaluation = TRUE)
+            test, spec_taus, params_list, obj)
         }
       }
     }

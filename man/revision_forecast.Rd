@@ -169,9 +169,8 @@ model, so a cached model clips the same way when it is reused.}
 }
 \value{
 A tibble containing forecasts and, when the completed revision value
-is available, evaluation scores: \code{wis_working}, the WIS on the model's
-working (log) scale, and \code{wis_reporting}, the WIS of the reporting-scale
-predictions against the target on the reporting scale. It is empty when
+is available, \code{wis_reporting}, the WIS of the reporting-scale predictions
+against the target in reported units. It is empty when
 \code{make_predictions} is \code{FALSE} or no test row has all its predictors.
 Test rows left out because a predictor is missing are listed, with the
 reason, in the \code{"dropped_test_rows"} attribute (see

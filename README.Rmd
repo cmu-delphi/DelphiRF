@@ -293,13 +293,15 @@ These parameters define how output files will be named:
 - `signal_suffix`: A **string** to be appended to the signal name (default: `""`).
 - `training_end_date`: An **optional date** specifying the end of the training period. When omitted, `delphirf_nowcast_preprocessed()` uses `testing_start_date`; it cannot be later than the test origin.
 
-Forecast results retain both scales. `predicted_tau*` columns are on the
-original reporting scale. Their paired `predicted_tau*_working` columns retain
-the exact transformed values used by the fitted model. Scores follow the same
-split: `wis_reporting` is the weighted interval score of the reporting-scale
-predictions against the target in reported units, and `wis_working` is the
-score on the model's log scale. Cross-validation compares candidates by
-`wis_working`.
+Forecast results retain predictions on both scales. `predicted_tau*` columns
+are on the original reporting scale, while their paired
+`predicted_tau*_working` columns retain the exact transformed values used by
+the fitted model for diagnostics. Evaluation is only on the reporting scale:
+`wis_reporting` is the weighted interval score of the reporting-scale
+predictions against the target in reported units. Cross-validation compares
+candidates by `wis_reporting` and can average all scored rows together
+(`score_aggregation = "all_rows"`) or give every location equal weight by
+first averaging within location (`"equal_locations"`).
 
 ### Generate a Revision Forecast for a Specific `test_lag_group`
 
@@ -324,14 +326,14 @@ result <- revision_forecast(
 )
 
 # Display the last few rows of the result
-tail(result[c("reference_date", "report_date", "lag", "log_value_7dav", "log_value_target_7dav", "wis_working", "wis_reporting")])
+tail(result[c("reference_date", "report_date", "lag", "log_value_7dav", "log_value_target_7dav", "wis_reporting")])
 ```
 
 ```{r}
-# Mean WIS on the reporting scale, in cases
+# Mean reporting-scale WIS. The printed value is in cases, not percent.
 mean(result$wis_reporting, na.rm = TRUE)
 
-# The same score relative to the size of the target, in percent
+# Mean row-relative WIS. The printed value is a percentage of the target.
 target <- result$log1p_scale * expm1(result$log_value_target_7dav)
 100 * mean(result$wis_reporting / target, na.rm = TRUE)
 ```
@@ -352,7 +354,7 @@ ggplot(result) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"
 
 ### Cross-Validation for Hyperparameter Tuning
 
-The `cv_revision_forecast` function performs cross-validation over a grid of hyperparameters for a single `test_lag_group`. It keeps the rows inside the training window and assigns them to folds in turn, so the folds are not ordered in time; it is meant for hyperparameter tuning, not prospective evaluation. It returns the set of hyperparameters with the lowest mean weighted interval score (WIS). WIS is calculated as twice the mean quantile pinball loss, matching the definition previously used through `evalcast`.
+The `cv_revision_forecast` function performs cross-validation over a grid of hyperparameters for a single `test_lag_group`. It keeps the rows inside the training window and assigns them to folds in turn, so the folds are not ordered in time; it is meant for hyperparameter tuning, not prospective evaluation. It returns the set of hyperparameters with the lowest reporting-scale weighted interval score (WIS). WIS is calculated as twice the mean quantile pinball loss, matching the definition previously used through `evalcast`. By default `score_aggregation = "all_rows"` averages every scored validation row; use `"equal_locations"` to average within each location first and give every location equal weight.
 
 ```{r CV}
 # Perform cross-validation to select optimal hyperparameters
@@ -386,8 +388,9 @@ result <- revision_forecast(
   make_predictions = TRUE
 )
 
-# Mean WIS on the reporting scale (in cases) and relative to the target (in percent)
+# Mean reporting-scale WIS. The printed value is in cases, not percent.
 mean(result$wis_reporting, na.rm = TRUE)
+# Mean row-relative WIS. The printed value is a percentage of the target.
 target <- result$log1p_scale * expm1(result$log_value_target_7dav)
 100 * mean(result$wis_reporting / target, na.rm = TRUE)
 ```

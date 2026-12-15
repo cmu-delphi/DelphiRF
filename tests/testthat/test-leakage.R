@@ -129,7 +129,7 @@ test_that("cross-validation given the whole archive uses only data known at its 
   on.exit(unlink(c(cache_a, cache_b), recursive = TRUE))
   original <- tune(archive, cache_a)
   expect_gt(length(original$models), 0)
-  expect_true(all(is.finite(original$scores$mean_wis_working)))
+  expect_true(all(is.finite(original$scores$mean_wis_reporting)))
   altered <- tune(alter_releases(archive, end), cache_b)
   # The fold models and the validation scores that choose the hyperparameters.
   expect_identical(altered$models, original$models)

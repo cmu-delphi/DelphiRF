@@ -191,7 +191,7 @@ test_that("the wrappers pass the extras options to revision_forecast", {
     revision_forecast = function(train_data, test_data, extras_penalty, extras_c,
                                  extras_clip, ...) {
       seen$args <- list(extras_penalty, extras_c, extras_clip)
-      data.frame(wis_working = 0)
+      data.frame(wis_reporting = 0)
     },
     .package = "DelphiRF"
   )
