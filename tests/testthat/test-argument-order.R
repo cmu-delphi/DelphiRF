@@ -3,7 +3,7 @@ library(testthat)
 # Argument order of the public functions before revision_offset and
 # real_reference_dates_only were added (DelphiRF 7dff906). Callers may pass any
 # of these by position, so they must keep their positions; new arguments go
-# after them (before `...` in the wrappers). `log_shift` replaced
+# after them (before `...` in the wrappers). `log1p_scale` replaced
 # `working_scale` in the same position, so a positional `working_scale` value
 # fails validation instead of shifting the later arguments.
 ARGUMENTS_BEFORE <- list(delphirf_nowcast = c("data", "as_of", "value_col", "refd_col",
@@ -24,25 +24,25 @@ ARGUMENTS_BEFORE <- list(delphirf_nowcast = c("data", "as_of", "value_col", "ref
 "start_lag"), revision_forecast = c("train_data", "test_data",
 "taus", "smoothed_target", "lagged_term_list", "params_list",
 "temporal_resol", "lambda", "gamma", "lp_solver", "test_lag_group",
-"geo", "value_type", "log_shift", "model_save_dir", "indicator",
+"geo", "value_type", "log1p_scale", "model_save_dir", "indicator",
 "signal", "geo_level", "signal_suffix", "training_end_date",
 "training_days", "train_models", "make_predictions", "model_backend",
 "time_limit"), revision_forecast_multi = c("train_data", "test_data",
 "specs", "taus", "smoothed_target", "lagged_term_list", "temporal_resol",
-"lambda", "gamma", "lp_solver", "value_type", "log_shift",
+"lambda", "gamma", "lp_solver", "value_type", "log1p_scale",
 "model_save_dir", "indicator", "signal", "geo_level", "signal_suffix",
 "training_end_date", "training_days", "train_models", "make_predictions",
 "model_backend", "time_limit", "save_models", "bundle_name",
 "n_cores"), cv_revision_forecast = c("df", "test_lag", "taus",
 "smoothed_target", "lagged_term_list", "params_list", "temporal_resol",
 "lambda_candidates", "gamma_candidates", "lag_pad_candidates",
-"lp_solver", "geo", "value_type", "log_shift", "model_save_dir",
+"lp_solver", "geo", "value_type", "log1p_scale", "model_save_dir",
 "indicator", "signal", "geo_level", "signal_suffix", "training_end_date",
 "training_days", "n_folds", "genuine_training", "genuine_testing",
 "model_backend", "time_limit"), delphirf_nowcast_preprocessed = c("df",
 "testing_start_date", "taus", "test_lag_groups", "smoothed_target",
 "lagged_term_list", "params_list", "lambda", "gamma", "lag_pad",
-"temporal_resol", "lp_solver", "geo", "value_type", "log_shift",
+"temporal_resol", "lp_solver", "geo", "value_type", "log1p_scale",
 "model_save_dir", "indicator", "signal", "geo_level", "signal_suffix",
 "training_end_date", "training_days", "train_models", "make_predictions",
 "genuine_training", "genuine_testing", "model_backend", "time_limit"

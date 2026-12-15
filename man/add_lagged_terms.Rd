@@ -13,7 +13,7 @@ add_lagged_terms(
   temporal_resol = "weekly",
   start_lag = NULL,
   grid_max_lag = NULL,
-  log_shift = 1
+  log1p_scale = 1
 )
 }
 \arguments{
@@ -46,7 +46,7 @@ the first reference date, lag + \code{k} <= \code{grid_max_lag}) that is not lis
 was a zero-filled grid row there and gives \code{0}; outside the grid the term
 is \code{NA}, as the row shift gave.}
 
-\item{log_shift}{Positive scale \code{a} of the working-scale transformation
+\item{log1p_scale}{Positive scale \code{a} of the working-scale transformation
 \code{z = log1p(x / a)} (default \code{1}, giving \code{log1p(x)}). \code{x} is the single
 value column as given (a count, proportion or percentage alike), or
 \code{numerator / max(denominator, numerator, 1)} for numerator and denominator
@@ -63,7 +63,7 @@ user-defined time steps and temporal resolution (daily or weekly).
 \details{
 \itemize{
 \item The revision magnitude for lag \code{k} is
-\code{log1p(value_lagk / a) - log1p(value_start_lagk / a)}, with \code{a = log_shift},
+\code{log1p(value_lagk / a) - log1p(value_start_lagk / a)}, with \code{a = log1p_scale},
 where the start value is the value of the source episode at its
 corresponding \code{start_lag}.
 \item If \code{temporal_resol = "weekly"}, lag values are divided by 7 to match weekly steps.

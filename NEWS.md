@@ -3,14 +3,14 @@
 ## Working scale
 
 * Every value is modelled on the working scale `z = log1p(x / a)` and returned
-  as `a * expm1(z)`. The new `log_shift` argument of `data_preprocessing()`,
+  as `a * expm1(z)`. The new `log1p_scale` argument of `data_preprocessing()`,
   `delphirf_nowcast()`, `delphirf_backtest()` and the forecasting functions
-  sets `a`. By default (`log_shift = NULL`) `a` is adaptive: for each location
+  sets `a`. By default (`log1p_scale = NULL`) `a` is adaptive: for each location
   and forecast origin, the median positive value of the releases reported by
-  the origin (`adaptive_log_shift()`, `log_shift_at_origin()`). Later releases
+  the origin (`adaptive_log1p_scale()`, `log1p_scale_at_origin()`). Later releases
   never affect it, and rescaling the input (for example a proportion against a
   percentage) rescales the forecasts in the same way. Prepared data and
-  forecasts record `a` in a `log_shift` column.
+  forecasts record `a` in a `log1p_scale` column.
 * `value_type` decides how values are modelled. `"count"` uses the first value
   column. `"fraction"` uses one supplied ratio/percentage column directly, or
   the first two columns as numerator and denominator, combined as
@@ -21,7 +21,7 @@
 * Predictions on the reporting scale are never negative. For two value columns
   they are also at most 1. Prepared data records this in an `upper_bound`
   column (1 or `NA`). Revisions themselves may still be negative.
-* `exponentiate_preds()` takes `log_shift` and `upper_bound`. A bound on
+* `exponentiate_preds()` takes `log1p_scale` and `upper_bound`. A bound on
   one-column data can be set there or in the `upper_bound` column.
 
 ## Breaking changes

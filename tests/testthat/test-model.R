@@ -114,8 +114,8 @@ test_that("testing prediction column exponentiation", {
     predicted_tau0.5_working = c(2, 0, 1)
   )
   expect_equal(expected, exponentiate_preds(input, c(0.1, 0.5)))
-  expect_error(exponentiate_preds(input, c(0.1, 0.5), log_shift = 0), "log_shift must be")
-  expect_error(exponentiate_preds(input, c(0.1, 0.5), log_shift = c(1, 2)), "log_shift must be")
+  expect_error(exponentiate_preds(input, c(0.1, 0.5), log1p_scale = 0), "log1p_scale must be")
+  expect_error(exponentiate_preds(input, c(0.1, 0.5), log1p_scale = c(1, 2)), "log1p_scale must be")
   expect_error(exponentiate_preds(input, c(0.1, 0.5), upper_bound = -1), "upper_bound must be")
   expect_error(exponentiate_preds(input, c(0.1, 0.5), upper_bound = c(1, 1)), "upper_bound must be")
 
@@ -142,7 +142,7 @@ test_that("testing prediction column exponentiation", {
   fraction_input <- data.frame(predicted_tau0.1 = log1p(c(0.001, 0.3, 0.9) / 0.01),
                                predicted_tau0.5 = c(log1p(49), log1p(200), -1))
   fraction_result <- exponentiate_preds(
-    fraction_input, c(0.1, 0.5), log_shift = 0.01, upper_bound = 1
+    fraction_input, c(0.1, 0.5), log1p_scale = 0.01, upper_bound = 1
   )
   expect_equal(fraction_result$predicted_tau0.1, c(0.001, 0.3, 0.9))
   expect_equal(fraction_result$predicted_tau0.5, c(0.49, 1, 0))
@@ -151,7 +151,7 @@ test_that("testing prediction column exponentiation", {
 
   # Counts: a * expm1(z), clamped below at zero only.
   count_result <- exponentiate_preds(
-    data.frame(predicted_tau0.5 = c(-1, 0, log1p(499))), 0.5, log_shift = 2
+    data.frame(predicted_tau0.5 = c(-1, 0, log1p(499))), 0.5, log1p_scale = 2
   )
   expect_equal(count_result$predicted_tau0.5, c(0, 0, 998))
 })
@@ -758,7 +758,7 @@ test_that("forecasts carry WIS on both the working and the reporting scale", {
     train$upper_bound <- scale$bound
     test$upper_bound <- scale$bound
     result <- revision_forecast(train, test, taus = taus, smoothed_target = FALSE,
-                                params_list = "log_value_7dav", log_shift = scale$shift,
+                                params_list = "log_value_7dav", log1p_scale = scale$shift,
                                 model_save_dir = cache, revision_offset = FALSE)
     expect_false("wis" %in% names(result))
     working <- as.matrix(result[paste0("predicted_tau", taus, "_working")])
@@ -1052,25 +1052,25 @@ test_that("locations pooled on their own scales are returned with each row's sca
     data.frame(geo_value = geo, reference_date = dates, report_date = dates + 3L,
                target_date = dates + 3L, lag = 3L, log_value_7dav = rnorm(nn, 1),
                log_value_target = rnorm(nn, 1), value_7dav_diff = runif(nn),
-               value_slope_diff = runif(nn), log_shift = shift)
+               value_slope_diff = runif(nn), log1p_scale = shift)
   }
   train <- rbind(one("a", 10), one("b", 1000))
   test <- train[c(1:3, nn + 1:3), ]
   result <- revision_forecast(train, test, taus = c(0.1, 0.5, 0.9), smoothed_target = FALSE,
                               params_list = "log_value_7dav", model_save_dir = cache,
                               revision_offset = FALSE)
-  expect_equal(result$log_shift, rep(c(10, 1000), each = 3))
+  expect_equal(result$log1p_scale, rep(c(10, 1000), each = 3))
   expect_equal(result$predicted_tau0.5,
-               pmax(result$log_shift * expm1(result$predicted_tau0.5_working), 0))
-  truth <- pmax(result$log_shift * expm1(result$log_value_target), 0)
+               pmax(result$log1p_scale * expm1(result$predicted_tau0.5_working), 0))
+  truth <- pmax(result$log1p_scale * expm1(result$log_value_target), 0)
   working <- as.matrix(result[paste0("predicted_tau", c(0.1, 0.5, 0.9))])
   expect_equal(result$wis_reporting[4],
                weighted_interval_score(c(0.1, 0.5, 0.9), working[4, ] - truth[4]))
   # A single requested scale must match the data.
   expect_error(revision_forecast(train, test, taus = 0.5, smoothed_target = FALSE,
                                  params_list = "log_value_7dav", model_save_dir = cache,
-                                 revision_offset = FALSE, log_shift = 10),
-               "differs from the log_shift")
+                                 revision_offset = FALSE, log1p_scale = 10),
+               "differs from the log1p_scale")
 })
 
 test_that("one value column is unbounded above and a two-column fraction stays in [0, 1]", {
@@ -1105,9 +1105,9 @@ test_that("a percentage series is forecast and scored on its own scale end to en
   # Predictions, truth and WIS stay on the percentage scale: nothing is capped at 1.
   expect_gt(max(result$predicted_tau0.5), 1)
   expect_equal(result$predicted_tau0.5,
-               pmax(result$log_shift * expm1(result$predicted_tau0.5_working), 0))
+               pmax(result$log1p_scale * expm1(result$predicted_tau0.5_working), 0))
   scored <- result[!is.na(result$log_value_target_7dav), ]
-  truth <- scored$log_shift * expm1(scored$log_value_target_7dav)
+  truth <- scored$log1p_scale * expm1(scored$log_value_target_7dav)
   expect_gt(max(truth), 1)
   reporting <- as.matrix(scored[paste0("predicted_tau", c(0.1, 0.5, 0.9))])
   expect_equal(scored$wis_reporting,
@@ -1134,7 +1134,7 @@ test_that("a two-column fraction is forecast in [0, 1] and inverted on its own s
   expect_true(all(prepared$upper_bound == 1))
   expect_equal(prepared$value_raw,
                prepared$value_raw_num / pmax(prepared$value_raw_den, prepared$value_raw_num, 1))
-  expect_equal(prepared$log_value_raw, log1p(prepared$value_raw / prepared$log_shift))
+  expect_equal(prepared$log_value_raw, log1p(prepared$value_raw / prepared$log1p_scale))
   result <- suppressMessages(delphirf_nowcast_preprocessed(
     prepared, testing_start_date = dates[250], test_lag_groups = c("1", "5"), lag_pad = 1,
     training_days = 150, taus = c(0.1, 0.5, 0.9), smoothed_target = TRUE,
@@ -1143,7 +1143,7 @@ test_that("a two-column fraction is forecast in [0, 1] and inverted on its own s
   predictions <- unlist(result[paste0("predicted_tau", c(0.1, 0.5, 0.9))])
   expect_true(all(predictions >= 0 & predictions <= 1))
   expect_equal(result$predicted_tau0.5,
-               pmin(pmax(result$log_shift * expm1(result$predicted_tau0.5_working), 0), 1))
+               pmin(pmax(result$log1p_scale * expm1(result$predicted_tau0.5_working), 0), 1))
 })
 
 test_that("changing the scale a invalidates cached models", {
@@ -1157,17 +1157,17 @@ test_that("changing the scale a invalidates cached models", {
   }))
   run <- function(a, train_models) {
     prepared <- data_preprocessing(raw, "value", "reference_date", "lag", ref_lag = 7,
-                                   lagged_term_list = c(1, 7), smoothed = TRUE, log_shift = a)
+                                   lagged_term_list = c(1, 7), smoothed = TRUE, log1p_scale = a)
     suppressMessages(delphirf_nowcast_preprocessed(
       prepared, testing_start_date = dates[250], test_lag_groups = "1", lag_pad = 1,
-      training_days = 150, taus = 0.5, smoothed_target = TRUE, log_shift = a,
+      training_days = 150, taus = 0.5, smoothed_target = TRUE, log1p_scale = a,
       model_save_dir = cache, train_models = train_models))
   }
   first <- run(1, TRUE)
   model_files <- list.files(cache, pattern = "[.]rds$", recursive = TRUE, full.names = TRUE)
   n_files <- length(model_files)
   expect_gt(n_files, 0)
-  expect_identical(attr(readRDS(model_files[[1]]), "fit_contract")$log_shift, 1)
+  expect_identical(attr(readRDS(model_files[[1]]), "fit_contract")$log1p_scale, 1)
   # Same scale: the cached model is found and loaded, no warning.
   expect_no_warning(again <- run(1, FALSE))
   expect_equal(again$predicted_tau0.5, first$predicted_tau0.5)
@@ -1182,24 +1182,24 @@ test_that("changing the scale a invalidates cached models", {
 test_that("forecast-only rows must use a scale represented in model training", {
   train <- single_lag_train(20, seed = 17)
   test <- train[1:2, ]
-  train$log_shift <- 1
-  test$log_shift <- 2
+  train$log1p_scale <- 1
+  test$log1p_scale <- 2
   expect_error(
     revision_forecast(train, test, taus = 0.5, smoothed_target = FALSE,
                       params_list = "log_value_7dav", revision_offset = FALSE),
-    "test data's log_shift"
+    "test data's log1p_scale"
   )
 })
 
 test_that("a location is checked against its own training scale; a new location may have any", {
-  train <- data.frame(geo_value = rep(c("a", "b"), each = 3), log_shift = rep(c(10, 250), each = 3))
+  train <- data.frame(geo_value = rep(c("a", "b"), each = 3), log1p_scale = rep(c(10, 250), each = 3))
   # A pooled fit may serve a location with no training rows, on its own scale.
-  expect_silent(check_forecast_log_shifts(NULL, train, data.frame(geo_value = "c", log_shift = 40)))
-  expect_silent(check_forecast_log_shifts(NULL, train, data.frame(geo_value = "b", log_shift = 250)))
+  expect_silent(check_forecast_log1p_scales(NULL, train, data.frame(geo_value = "c", log1p_scale = 40)))
+  expect_silent(check_forecast_log1p_scales(NULL, train, data.frame(geo_value = "b", log1p_scale = 250)))
   # A trained location on another scale, even one used by another location, is refused.
-  expect_error(check_forecast_log_shifts(NULL, train, data.frame(geo_value = "a", log_shift = 250)),
-               "test data's log_shift")
+  expect_error(check_forecast_log1p_scales(NULL, train, data.frame(geo_value = "a", log1p_scale = 250)),
+               "test data's log1p_scale")
   # One fixed scale, or no rows, needs no check.
-  expect_silent(check_forecast_log_shifts(5, train, data.frame(geo_value = "a", log_shift = 5)))
-  expect_silent(check_forecast_log_shifts(NULL, train[0, ], data.frame(geo_value = "a", log_shift = 1)))
+  expect_silent(check_forecast_log1p_scales(5, train, data.frame(geo_value = "a", log1p_scale = 5)))
+  expect_silent(check_forecast_log1p_scales(NULL, train[0, ], data.frame(geo_value = "a", log1p_scale = 1)))
 })

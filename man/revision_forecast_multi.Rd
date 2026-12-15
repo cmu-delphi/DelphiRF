@@ -16,7 +16,7 @@ revision_forecast_multi(
   gamma = 0.1,
   lp_solver = LP_SOLVER,
   value_type = "count",
-  log_shift = NULL,
+  log1p_scale = NULL,
   model_save_dir = default_model_save_dir(),
   indicator = "testdata",
   signal = "",
@@ -83,7 +83,7 @@ backend.}
 \item{value_type}{\code{"count"} or \code{"fraction"}, matching the contract
 used by \code{data_preprocessing()}; it also labels the model cache folder.}
 
-\item{log_shift}{Positive scale \code{a} of the transformation
+\item{log1p_scale}{Positive scale \code{a} of the transformation
 \code{log1p(x / a)}. \code{NULL} reads the scale recorded in prepared rows
 (or uses 1 for legacy prepared data). A supplied value must match the scale
 used to transform the data. Predictions are returned as \code{a * expm1(z)}.}

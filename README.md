@@ -140,10 +140,10 @@ averages, lags and targets of each component. Extra columns are ignored with a
 warning. Negative raw values become `NA` and follow the usual missing-value
 handling. By default the scale `a` is adaptive: per location and forecast
 origin, the median positive `x` of the releases reported by the origin
-(`adaptive_log_shift()`), so later releases never affect it and rescaling the
-input rescales the forecasts alike. Pass `log_shift = <number>` to fix it.
+(`adaptive_log1p_scale()`), so later releases never affect it and rescaling the
+input rescales the forecasts alike. Pass `log1p_scale = <number>` to fix it.
 Predictions are returned as `a * expm1(z)`, never negative and, for a
-two-column fraction, at most 1, with `a` in the `log_shift` column.
+two-column fraction, at most 1, with `a` in the `log1p_scale` column.
 Revisions themselves may be negative (a later release below an earlier
 one); only the final predictions on the reporting scale are constrained. With
 `a = 1`, one value column reproduces the earlier `log(x + 1)` features, but two
@@ -296,8 +296,8 @@ prediction use only rows marked as usable raw observations by
       filter(reference_date >= as.Date("2021-12-01"))
 
     ggplot(visual_part) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"), linetype="longdash") +
-      geom_line(aes(reference_date, log_shift * expm1(log_value_7dav), col="Reported"),linetype="solid") +
-      geom_line(aes(reference_date, log_shift * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
+      geom_line(aes(reference_date, log1p_scale * expm1(log_value_7dav), col="Reported"),linetype="solid") +
+      geom_line(aes(reference_date, log1p_scale * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
       scale_colour_manual(name="",values=c("indianred3","gray", "black"))+
       theme_classic()+
       geom_ribbon(fill="indianred3",aes(x = reference_date,ymin=predicted_tau0.25,
@@ -433,7 +433,7 @@ users must specify `train_data` and `test_data` separately.
     ## [1] 29.07713
 
     # The same score relative to the size of the target, in percent
-    target <- result$log_shift * expm1(result$log_value_target_7dav)
+    target <- result$log1p_scale * expm1(result$log_value_target_7dav)
     100 * mean(result$wis_reporting / target, na.rm = TRUE)
 
     ## [1] 2.165834
@@ -441,8 +441,8 @@ users must specify `train_data` and `test_data` separately.
 Visualize the forecast result:
 
     ggplot(result) + geom_line(aes(reference_date, predicted_tau0.5,col="Forecasted"), linetype="longdash") +
-      geom_line(aes(reference_date, log_shift * expm1(log_value_7dav), col="Reported"),linetype="solid") +
-      geom_line(aes(reference_date, log_shift * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
+      geom_line(aes(reference_date, log1p_scale * expm1(log_value_7dav), col="Reported"),linetype="solid") +
+      geom_line(aes(reference_date, log1p_scale * expm1(log_value_target_7dav), col="Target"),linetype="solid") +
       scale_colour_manual(name="",values=c("indianred3","gray", "black"))+
       theme_classic()+
       geom_ribbon(fill="indianred3",aes(x = reference_date,ymin=predicted_tau0.25,
@@ -564,7 +564,7 @@ used through `evalcast`.
 
     ## [1] 26.63967
 
-    target <- result$log_shift * expm1(result$log_value_target_7dav)
+    target <- result$log1p_scale * expm1(result$log_value_target_7dav)
     100 * mean(result$wis_reporting / target, na.rm = TRUE)
 
     ## [1] 1.985552

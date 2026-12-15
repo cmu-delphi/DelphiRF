@@ -187,7 +187,7 @@ test_that("preprocessed nowcasting fits one lag group per lag below the target l
   )
   # Weekly-spaced lags with an explicit "daily": the choice is kept.
   delphirf_nowcast_preprocessed(df, testing_start_date = as.Date("2024-02-20"),
-                                log_shift = 1, temporal_resol = "daily",
+                                log1p_scale = 1, temporal_resol = "daily",
                                 training_days = 60, lag_pad = 0)
   expect_identical(seen$groups, c("0", "7"))
   expect_identical(seen$resolution, "daily")

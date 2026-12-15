@@ -4,7 +4,7 @@
 \alias{add_log_transformed}
 \title{Add log-transformed columns for specified numerical variables}
 \usage{
-add_log_transformed(df, lagged_term_list = NULL, log_shift = 1)
+add_log_transformed(df, lagged_term_list = NULL, log1p_scale = 1)
 }
 \arguments{
 \item{df}{Data frame containing the numerical columns to be transformed.}
@@ -12,7 +12,7 @@ add_log_transformed(df, lagged_term_list = NULL, log_shift = 1)
 \item{lagged_term_list}{A vector of integers specifying the lagged columns
 to transform. \code{NULL} (default) uses every \verb{value_7dav_lag<k>} column.}
 
-\item{log_shift}{Positive scale \code{a} of the working-scale transformation
+\item{log1p_scale}{Positive scale \code{a} of the working-scale transformation
 \code{z = log1p(x / a)} (default \code{1}): one number, or one per row of \code{df}
 (for example, each location's scale in data pooled across locations).}
 }
@@ -21,7 +21,7 @@ A modified data frame with additional log-transformed columns.
 }
 \description{
 Applies the working-scale transformation \code{log1p(x / a)}, with
-\code{a = log_shift}, to the value-related columns. Applied to prepared data, it
+\code{a = log1p_scale}, to the value-related columns. Applied to prepared data, it
 re-transforms them with another scale.
 }
 \details{
@@ -32,7 +32,7 @@ and the lagged columns specified in \code{lagged_term_list} (e.g., \code{"value_
 \item When both \code{value_7dav_lagk} and \code{value_7dav_start_lagk} are present, the
 revision magnitude \code{log_delta_value_7dav_lagk} is (re)computed as
 \code{log1p(value_7dav_lagk / a) - log1p(value_7dav_start_lagk / a)}.
-\item The scale is recorded in a \code{log_shift} column, which the forecasting
+\item The scale is recorded in a \code{log1p_scale} column, which the forecasting
 functions use to return predictions to the reporting scale.
 }
 }

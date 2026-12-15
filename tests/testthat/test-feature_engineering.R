@@ -378,7 +378,7 @@ test_that("fraction observations require both numerator and denominator", {
   # num / max(denom, num, 1)
   expect_equal(unique(result$value_target), 2 / 20)
   # The adaptive scale: the median positive fraction released below the target lag.
-  a <- unique(result$log_shift)
+  a <- unique(result$log1p_scale)
   expect_equal(a, median(c(1 / 10, 2 / 20)))
   expect_equal(unique(result$log_value_target), log1p((2 / 20) / a))
 })
@@ -474,7 +474,7 @@ test_that("data_preprocessing uses denominator-only revisions for fraction targe
   expect_true(all(result$target_date == as.Date("2024-03-01")))
   expect_true(all(result$target_source_lag == 59))
   expect_true(all(result$target_value_source == "carried_forward"))
-  expect_equal(unique(result$log_value_target), log1p((10 / 100) / unique(result$log_shift)))
+  expect_equal(unique(result$log_value_target), log1p((10 / 100) / unique(result$log1p_scale)))
 })
 
 
@@ -724,7 +724,7 @@ test_that("data_preprocessing measures revision magnitude from the first report 
   row <- out[out$reference_date == as.Date("2022-02-15") & out$lag == 3, ]
   # Reference date 02-08 (k = 39) at lag 10, measured from its lag-1 report.
   expect_equal(row$value_7dav_start_lag7, 100 + 39 + 3)
-  a <- unique(out$log_shift)
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag7, log1p((100 + 39 + 24) / a) - log1p((100 + 39 + 3) / a))
   # It is no longer a copy of the level feature.
   expect_false(isTRUE(all.equal(out$log_delta_value_7dav_lag7, out$log_value_7dav_lag7)))
@@ -755,7 +755,7 @@ test_that("revision magnitudes use each episode's own first genuine report", {
   source_k <- 13L
   expected_start <- 100 + source_k
   expect_equal(row$value_7dav_start_lag7, expected_start)
-  a <- unique(out$log_shift)
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag7,
                log1p(row$value_7dav_lag7 / a) - log1p(expected_start / a))
   expect_lt(row$log_delta_value_7dav_lag7, 1)
@@ -778,7 +778,7 @@ test_that("episode-specific revision starts support a mixture of lag zero and la
   row <- out[out$reference_date == refs[20] & out$lag == 5, ]
   expected_start <- 1000 + 100 * 19
   expect_equal(row$value_7dav_start_lag1, expected_start)
-  a <- unique(out$log_shift)
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag1,
                log1p(row$value_7dav_lag1 / a) - log1p(expected_start / a))
 
@@ -804,7 +804,7 @@ test_that("weekly revision magnitudes use each episode's normalized first report
   row <- out[out$reference_date == refs[20] & out$lag == 14, ]
   expected_start <- 2000 + 100 * 19
   expect_equal(row$value_7dav_start_lag7, expected_start)
-  a <- unique(out$log_shift)
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag7,
                log1p(row$value_7dav_lag7 / a) - log1p(expected_start / a))
 
@@ -838,7 +838,7 @@ test_that("fraction revision magnitudes share the episode-specific start", {
                fraction(row$value_7dav_lag1_num, row$value_7dav_lag1_den))
   expect_equal(row$value_7dav_start_lag1,
                fraction(row$value_7dav_start_lag1_num, row$value_7dav_start_lag1_den))
-  a <- unique(out$log_shift)
+  a <- unique(out$log1p_scale)
   expect_equal(row$log_delta_value_7dav_lag1,
                log1p(row$value_7dav_lag1 / a) - log1p(row$value_7dav_start_lag1 / a))
 })
@@ -870,13 +870,13 @@ test_that("a weekly target lag that is not whole weeks raises an alarm", {
                        temporal_resol = "weekly", smoothed = TRUE))
 })
 
-test_that("log_shift sets the working-scale transformation log1p(x / a)", {
+test_that("log1p_scale sets the working-scale transformation log1p(x / a)", {
   raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:9, each = 3),
                     lag = rep(0:2, 10), value = rep(c(0, 4, 9), 10) + rep(0:9, each = 3))
   out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 2,
                             lagged_term_list = c(1, 7), smoothed = TRUE,
-                            log_shift = 0.5)
-  expect_equal(unique(out$log_shift), 0.5)
+                            log1p_scale = 0.5)
+  expect_equal(unique(out$log1p_scale), 0.5)
   expect_equal(out$log_value_raw, log1p(out$value_raw / 0.5))
   expect_equal(out$log_value_7dav, log1p(out$value_7dav / 0.5))
   expect_equal(out$log_value_target, log1p(out$value_target / 0.5))
@@ -884,28 +884,28 @@ test_that("log_shift sets the working-scale transformation log1p(x / a)", {
   expect_equal(out$log_delta_value_7dav_lag1,
                log1p(out$value_7dav_lag1 / 0.5) - log1p(out$value_7dav_start_lag1 / 0.5))
   expect_error(data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 2,
-                                  smoothed = TRUE, log_shift = 0),
-               "log_shift must be")
+                                  smoothed = TRUE, log1p_scale = 0),
+               "log1p_scale must be")
 })
 
-test_that("the default log_shift is the median positive release below the target lag", {
+test_that("the default log1p_scale is the median positive release below the target lag", {
   raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:9, each = 3),
                     lag = rep(0:2, 10), value = rep(c(0, 4, 9), 10) + rep(0:9, each = 3))
   out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 2,
                             lagged_term_list = c(1, 7), smoothed = TRUE)
   released <- raw$value[raw$lag < 2]
   a <- median(released[released > 0])
-  expect_equal(unique(out$log_shift), a)
+  expect_equal(unique(out$log1p_scale), a)
   expect_equal(out$log_value_raw, log1p(out$value_raw / a))
   # Releases after the as-of date do not enter it.
   later <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 2,
                               lagged_term_list = c(1, 7), smoothed = TRUE,
                               target_as_of_date = as.Date("2024-01-05"))
   early <- raw[raw$ref_date + raw$lag <= as.Date("2024-01-05") & raw$lag < 2, "value"]
-  expect_equal(unique(later$log_shift), median(early[early > 0]))
+  expect_equal(unique(later$log1p_scale), median(early[early > 0]))
 
-  expect_equal(adaptive_log_shift(c(0, NA, Inf, 2, 4, 10)), 4)
-  expect_equal(adaptive_log_shift(c(0, 0, NA)), 1)
+  expect_equal(adaptive_log1p_scale(c(0, NA, Inf, 2, 4, 10)), 4)
+  expect_equal(adaptive_log1p_scale(c(0, 0, NA)), 1)
 })
 
 test_that("a one-column fraction is used directly as a ratio or percentage", {
@@ -915,10 +915,10 @@ test_that("a one-column fraction is used directly as a ratio or percentage", {
   expect_warning(as_fraction <- data_preprocessing(
     raw, "pct", "ref_date", "lag", ref_lag = 3,
     lagged_term_list = c(1, 7), value_type = "fraction",
-    smoothed = TRUE, log_shift = 0.5), "used directly")
+    smoothed = TRUE, log1p_scale = 0.5), "used directly")
   as_count <- data_preprocessing(raw, "pct", "ref_date", "lag", ref_lag = 3,
                                  lagged_term_list = c(1, 7), value_type = "count",
-                                 smoothed = TRUE, log_shift = 0.5)
+                                 smoothed = TRUE, log1p_scale = 0.5)
   expect_identical(as_fraction, as_count)
   first <- as_fraction[as_fraction$reference_date == as.Date("2024-01-01"), ]
   expect_equal(first$value_raw[order(first$lag)], c(0.4, 2.5, 5.9))
@@ -932,7 +932,7 @@ test_that("negative raw values enter the normal missing-value path", {
                     value = c(2, -1, 4, 5))
   out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 4,
                             lagged_term_list = c(1, 7), smoothed = TRUE,
-                            value_type = "count", log_shift = 1)
+                            value_type = "count", log1p_scale = 1)
   at_negative <- out[out$lag == 1, ]
   expect_false(at_negative$genuine_event)
   expect_equal(at_negative$value_raw, 2)
@@ -942,7 +942,7 @@ test_that("a fixed scale of 1 reproduces log(x + 1) for one value column", {
   raw <- data.frame(ref_date = rep(as.Date("2024-01-01") + 0:9, each = 4),
                     lag = rep(0:3, 10), value = c(outer(c(3, 7, 9, 10), 1:10)))
   out <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 3,
-                            lagged_term_list = c(1, 7), smoothed = TRUE, log_shift = 1)
+                            lagged_term_list = c(1, 7), smoothed = TRUE, log1p_scale = 1)
   for (column in c("value_raw", "value_7dav", "value_target", "value_7dav_lag1")) {
     expect_equal(out[[paste0("log_", column)]], log(out[[column]] + 1), tolerance = 1e-14)
   }
@@ -958,7 +958,7 @@ test_that("the adaptive scale makes the features invariant to the unit of measur
   raw$value <- raw$value * 100                          # the same series as a percentage
   percentage <- data_preprocessing(raw, "value", "ref_date", "lag", ref_lag = 3,
                                    lagged_term_list = c(1, 7), smoothed = TRUE)
-  expect_equal(percentage$log_shift, 100 * proportion$log_shift)
+  expect_equal(percentage$log1p_scale, 100 * proportion$log1p_scale)
   expect_equal(percentage$value_raw, 100 * proportion$value_raw)
   log_columns <- grep("^log_(value|delta)", names(proportion), value = TRUE)
   for (column in log_columns) expect_equal(percentage[[column]], proportion[[column]])
@@ -972,7 +972,7 @@ test_that("numerator and denominator columns give num / max(denom, num, 1)", {
   out <- suppressWarnings(data_preprocessing(
     raw, c("num", "den"), "ref_date", "lag", ref_lag = 3,
     suffixes = c("_num", "_den"), lagged_term_list = c(1, 7),
-    value_type = "fraction", smoothed = TRUE, log_shift = 0.1))
+    value_type = "fraction", smoothed = TRUE, log1p_scale = 0.1))
   first <- out[out$reference_date == as.Date("2024-01-01"), ]
   first <- first[order(first$lag), ]
   # 0 / max(0, 0, 1) = 0; numerator above denominator gives 1; otherwise num / den.
@@ -986,10 +986,10 @@ test_that("numerator and denominator columns give num / max(denom, num, 1)", {
 test_that("add_log_transformed takes one scale per row", {
   df <- data.frame(value_raw = c(0, 10, 100), value_7dav = c(1, 10, 100),
                    value_7dav_lag7 = c(1, 5, 50), value_7dav_start_lag7 = c(1, 2, 20))
-  out <- add_log_transformed(df, log_shift = c(1, 10, 100))
+  out <- add_log_transformed(df, log1p_scale = c(1, 10, 100))
   expect_equal(out$log_value_raw, log1p(c(0, 1, 1)))
   expect_equal(out$log_delta_value_7dav_lag7, log1p(c(1, 0.5, 0.5)) - log1p(c(1, 0.2, 0.2)))
-  expect_equal(out$log_shift, c(1, 10, 100))
-  expect_error(add_log_transformed(df, log_shift = c(1, -1, 2)), "positive")
-  expect_error(add_log_transformed(df, log_shift = c(1, 2)), "log_shift must be")
+  expect_equal(out$log1p_scale, c(1, 10, 100))
+  expect_error(add_log_transformed(df, log1p_scale = c(1, -1, 2)), "positive")
+  expect_error(add_log_transformed(df, log1p_scale = c(1, 2)), "log1p_scale must be")
 })

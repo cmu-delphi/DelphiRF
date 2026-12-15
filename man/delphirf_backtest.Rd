@@ -25,7 +25,7 @@ delphirf_backtest(
   model_backend = c("quantreg", "quantgen"),
   time_limit = NULL,
   real_reference_dates_only = FALSE,
-  log_shift = NULL,
+  log1p_scale = NULL,
   ...
 )
 }
@@ -91,13 +91,13 @@ reference dates on a daily grid, when \code{smoothed = TRUE}); the grid's
 zero-filled reference dates in between are then not forecast. \code{FALSE}
 (default) keeps them.}
 
-\item{log_shift}{Scale \code{a} of the working-scale transformation
+\item{log1p_scale}{Scale \code{a} of the working-scale transformation
 \code{z = log1p(x / a)}. \code{NULL} (default) is adaptive, per location and
 forecast origin: the median positive \code{x} of the location's releases
 reported by the origin at lags below \code{ref_lag} (see
-\code{\link[=adaptive_log_shift]{adaptive_log_shift()}}). A positive number
+\code{\link[=adaptive_log1p_scale]{adaptive_log1p_scale()}}). A positive number
 fixes \code{a} for every location. Predictions are returned as
-\code{a * expm1(z)}, never negative and, for a two-column fraction, at most 1; the \code{log_shift} column of the result gives
+\code{a * expm1(z)}, never negative and, for a two-column fraction, at most 1; the \code{log1p_scale} column of the result gives
 \code{a}. Under the adaptive scale, rescaling the input (for example, a
 percentage instead of a proportion) rescales the forecasts alike.}
 

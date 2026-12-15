@@ -4,7 +4,7 @@
 \alias{exponentiate_preds}
 \title{Return predicted values to the reporting scale}
 \usage{
-exponentiate_preds(test_data, taus, log_shift = 1, upper_bound = NA_real_)
+exponentiate_preds(test_data, taus, log1p_scale = 1, upper_bound = NA_real_)
 }
 \arguments{
 \item{test_data}{dataframe with a column containing the prediction results of
@@ -14,7 +14,7 @@ each requested quantile. Each row represents an update with certain
 \item{taus}{Numeric vector of quantile levels, each strictly between 0 and 1.
 Duplicate levels are removed while preserving first-occurrence order.}
 
-\item{log_shift}{Positive scale \code{a} of the working-scale transformation
+\item{log1p_scale}{Positive scale \code{a} of the working-scale transformation
 \code{z = log1p(x / a)} (default \code{1}): one number, or one per row of
 \code{test_data}.}
 
@@ -28,8 +28,8 @@ two-column fraction, \code{NA} for a single value column.}
 model-scale values in \verb{predicted_tau*_working}.
 }
 \description{
-Inverts the response transformation \code{z = log1p(x / log_shift)} used during
-preprocessing: predictions become \code{log_shift * expm1(z)}, never negative,
+Inverts the response transformation \code{z = log1p(x / log1p_scale)} used during
+preprocessing: predictions become \code{log1p_scale * expm1(z)}, never negative,
 and at most \code{upper_bound} where one is given. Unsuffixed
 \verb{predicted_tau*} columns are returned on the reporting scale, while exact
 model-scale values are retained in paired \verb{predicted_tau*_working} columns.

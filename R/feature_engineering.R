@@ -162,7 +162,7 @@ usable_raw_reports <- function(df, value_col, refd_col, lag_col, temporal_resol)
 #'
 #' @details
 #' - The revision magnitude for lag `k` is
-#'   `log1p(value_lagk / a) - log1p(value_start_lagk / a)`, with `a = log_shift`,
+#'   `log1p(value_lagk / a) - log1p(value_start_lagk / a)`, with `a = log1p_scale`,
 #'   where the start value is the value of the source episode at its
 #'   corresponding `start_lag`.
 #' - If `temporal_resol = "weekly"`, lag values are divided by 7 to match weekly steps.
@@ -180,7 +180,7 @@ usable_raw_reports <- function(df, value_col, refd_col, lag_col, temporal_resol)
 #'   the first reference date, lag + `k` <= `grid_max_lag`) that is not listed
 #'   was a zero-filled grid row there and gives `0`; outside the grid the term
 #'   is `NA`, as the row shift gave.
-#' @template log_shift-template
+#' @template log1p_scale-template
 #'
 #' @return A modified data frame with additional lagged columns.
 #'
@@ -188,9 +188,9 @@ usable_raw_reports <- function(df, value_col, refd_col, lag_col, temporal_resol)
 #' @importFrom rlang sym
 #' @export
 add_lagged_terms <- function(df, value_col, refd_col, lag_col, lagged_term_list=1:7, temporal_resol = "weekly",
-                             start_lag = NULL, grid_max_lag = NULL, log_shift = 1) {
+                             start_lag = NULL, grid_max_lag = NULL, log1p_scale = 1) {
   check_lagged_term_list(lagged_term_list, temporal_resol)
-  log_shift <- check_log_shift(log_shift)
+  log1p_scale <- check_log1p_scale(log1p_scale)
 
   # Set time step based on resolution
   timestep <- resolution_spec(temporal_resol)$step
@@ -262,7 +262,7 @@ add_lagged_terms <- function(df, value_col, refd_col, lag_col, lagged_term_list=
     start_col <- paste0(value_col, "_start_lag", lag)
     current_col <- paste0(value_col, "_lag", lag)
     df[[paste0("log_delta_", value_col, "_lag", lag)]] <-
-      log1p(df[[current_col]] / log_shift) - log1p(df[[start_col]] / log_shift)
+      log1p(df[[current_col]] / log1p_scale) - log1p(df[[start_col]] / log1p_scale)
   }
   return (as.data.frame(df))
 }
@@ -407,13 +407,13 @@ create_genuine_event_lookup <- function(df, value_col, refd_col, lag_col,
 #' Add log-transformed columns for specified numerical variables
 #'
 #' Applies the working-scale transformation `log1p(x / a)`, with
-#' `a = log_shift`, to the value-related columns. Applied to prepared data, it
+#' `a = log1p_scale`, to the value-related columns. Applied to prepared data, it
 #' re-transforms them with another scale.
 #'
 #' @param df Data frame containing the numerical columns to be transformed.
 #' @param lagged_term_list A vector of integers specifying the lagged columns
 #'   to transform. `NULL` (default) uses every `value_7dav_lag<k>` column.
-#' @param log_shift Positive scale `a` of the working-scale transformation
+#' @param log1p_scale Positive scale `a` of the working-scale transformation
 #'   `z = log1p(x / a)` (default `1`): one number, or one per row of `df`
 #'   (for example, each location's scale in data pooled across locations).
 #'
@@ -424,14 +424,14 @@ create_genuine_event_lookup <- function(df, value_col, refd_col, lag_col,
 #' - When both `value_7dav_lagk` and `value_7dav_start_lagk` are present, the
 #'   revision magnitude `log_delta_value_7dav_lagk` is (re)computed as
 #'   `log1p(value_7dav_lagk / a) - log1p(value_7dav_start_lagk / a)`.
-#' - The scale is recorded in a `log_shift` column, which the forecasting
+#' - The scale is recorded in a `log1p_scale` column, which the forecasting
 #'   functions use to return predictions to the reporting scale.
 #'
 #' @return A modified data frame with additional log-transformed columns.
 #'
 #' @export
-add_log_transformed <- function(df, lagged_term_list = NULL, log_shift = 1) {
-  log_shift <- check_row_log_shift(log_shift, nrow(df))
+add_log_transformed <- function(df, lagged_term_list = NULL, log1p_scale = 1) {
+  log1p_scale <- check_row_log1p_scale(log1p_scale, nrow(df))
   if (is.null(lagged_term_list)) {
     lag_cols <- grep("^value_7dav_lag[0-9]+$", colnames(df), value = TRUE)
     lagged_term_list <- as.numeric(sub("^value_7dav_lag", "", lag_cols))
@@ -441,7 +441,7 @@ add_log_transformed <- function(df, lagged_term_list = NULL, log_shift = 1) {
 
   for (col in cols) {
     if (col %in% colnames(df)) {  # Ensure the column exists in df before applying transformation
-      df[[paste0("log_", col)]] <- log1p(df[[col]] / log_shift)
+      df[[paste0("log_", col)]] <- log1p(df[[col]] / log1p_scale)
     }
   }
   for (lag in lagged_term_list) {
@@ -449,10 +449,10 @@ add_log_transformed <- function(df, lagged_term_list = NULL, log_shift = 1) {
     start_col <- paste0("value_7dav_start_lag", lag)
     if (all(c(current_col, start_col) %in% colnames(df))) {
       df[[paste0("log_delta_value_7dav_lag", lag)]] <-
-        log1p(df[[current_col]] / log_shift) - log1p(df[[start_col]] / log_shift)
+        log1p(df[[current_col]] / log1p_scale) - log1p(df[[start_col]] / log1p_scale)
     }
   }
-  df$log_shift <- log_shift
+  df$log1p_scale <- log1p_scale
   return (as.data.frame(df))
 }
 
@@ -535,9 +535,9 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   [add_lagged_terms()]); this is much faster. It applies only when no 7-day
 #'   average is taken (`smoothed = TRUE` with daily data); otherwise every
 #'   daily reference date is still built, because the average spans them.
-#' @param log_shift Scale `a` of the working-scale transformation
-#'   `z = log1p(x / a)`, recorded in the returned `log_shift` column. `NULL`
-#'   (default) is adaptive: [adaptive_log_shift()], the median of the positive
+#' @param log1p_scale Scale `a` of the working-scale transformation
+#'   `z = log1p(x / a)`, recorded in the returned `log1p_scale` column. `NULL`
+#'   (default) is adaptive: [adaptive_log1p_scale()], the median of the positive
 #'   `x` of the raw releases reported by `target_as_of_date` at lags below
 #'   `ref_lag`. A positive number
 #'   fixes `a`. The adaptive scale uses every release in `df` up to
@@ -574,7 +574,7 @@ add_params_for_dates <- function(df, refd_col, lag_col, temporal_resol = "daily"
 #'   the first value column is used. With `value_type = "fraction"`, one column
 #'   is used directly as a ratio or percentage; two columns are treated as
 #'   numerator and denominator. Values are modelled on the working scale
-#'   `z = log1p(x / a)`, with `a = log_shift`, where `x` is that selected single
+#'   `z = log1p(x / a)`, with `a = log1p_scale`, where `x` is that selected single
 #'   column, or, for numerator and denominator columns, `numerator / max(denominator,
 #'   numerator, 1)`. With two columns the seven-day averages, lagged values and
 #'   targets are built for the numerator and denominator separately (kept in
@@ -596,8 +596,8 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
                                target_as_of_date = NULL,
                                revision_start_lag = NULL,
                                real_reference_dates_only = FALSE,
-                               log_shift = NULL) {
-  log_shift <- check_log_shift(log_shift, allow_null = TRUE)
+                               log1p_scale = NULL) {
+  log1p_scale <- check_log1p_scale(log1p_scale, allow_null = TRUE)
   value_type <- match.arg(value_type, c("count", "fraction"))
   if (!length(value_col)) stop("value_col must name at least one column.", call. = FALSE)
   if (value_type == "count") {
@@ -710,7 +710,7 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
   # Adaptive scale: the median positive reporting-scale value x of the raw
   # releases reported by the as-of date at lags below the target lag (the
   # releases the returned rows hold).
-  if (is.null(log_shift)) {
+  if (is.null(log1p_scale)) {
     released <- as.Date(df[[refd_col]]) + df[[lag_col]] <= effective_target_as_of_date &
       df[[lag_col]] < ref_lag
     released <- !is.na(released) & released
@@ -719,7 +719,7 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     } else {
       df[[value_col]][released]
     }
-    log_shift <- adaptive_log_shift(x)
+    log1p_scale <- adaptive_log1p_scale(x)
   }
 
   # Only rows with lag < ref_lag are returned, but their 7-day averages and
@@ -749,7 +749,7 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
     filled_df <- add_lagged_terms(filled_df, "value_7dav", "reference_date", "lag", lagged_term_list,
                                   temporal_resol, start_lag = revision_start_lag,
                                   grid_max_lag = if (real_only) max_feature_lag else NULL,
-                                  log_shift = log_shift)
+                                  log1p_scale = log1p_scale)
     attach_target_lookup(filled_df, target_lookup)
   })
 
@@ -778,7 +778,7 @@ data_preprocessing <- function(df, value_col, refd_col, lag_col, ref_lag,
       }
     }
   }
-  merged_df <- add_log_transformed(merged_df, lagged_term_list, log_shift = log_shift)
+  merged_df <- add_log_transformed(merged_df, lagged_term_list, log1p_scale = log1p_scale)
   # Upper bound of predictions on the reporting scale: a two-column fraction
   # lies in [0, 1]; a one-column value has none (NA). Predictions are always
   # non-negative.
